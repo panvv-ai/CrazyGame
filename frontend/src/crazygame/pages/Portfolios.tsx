@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
 
 import { api } from '../api'
+import { DateField } from '../components/DateField'
 import { Dialog } from '../components/Dialog'
 import { NewBadge } from '../components/NewBadge'
 import { ScopeTag } from '../components/ScopeTag'
@@ -89,6 +90,7 @@ export function PortfoliosPage() {
   const [tradeDate, setTradeDate] = useState(
     new Date().toISOString().slice(0, 10)
   )
+  const [pickerOpen, setPickerOpen] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -241,6 +243,10 @@ export function PortfoliosPage() {
     selectedOption?.asset_type === 'open_end_fund'
       ? t('portfolios.unitFund')
       : t('portfolios.unitStock')
+  const unitOf = (option?: { asset_type?: string }) =>
+    option?.asset_type === 'open_end_fund'
+      ? t('portfolios.unitFund')
+      : t('portfolios.unitStock')
 
   async function createPortfolio() {
     const name = newName.trim()
@@ -293,6 +299,7 @@ export function PortfoliosPage() {
     const first = tradeOptions[0]?.id ?? null
     setTradeInstrument(first)
     setTradeOpen(true)
+    setPickerOpen(false)
     setTradeSide('buy')
     setTradeMode('amount')
     setTradeAmount('')
@@ -337,6 +344,17 @@ export function PortfoliosPage() {
     tradeSide === 'sell' && previewQuantity != null
       ? previewQuantity > positionQuantity + 1e-9
       : null
+
+  useEffect(() => {
+    if (!pickerOpen) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      setPickerOpen(false)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [pickerOpen])
 
   async function submitTrade() {
     if (!detail || tradeInstrument == null) return
@@ -759,46 +777,86 @@ export function PortfoliosPage() {
               <div className="pf-dialog-field">
                 <span className="pf-dialog-label">{t('portfolios.colName')}</span>
                 <div className="trade-picker">
-                  <div className="who">
-                    <strong>{selectedOption?.name ?? '--'}</strong>
-                    <small>
-                      {selectedOption?.symbol}
-                      {selectedOption
-                        ? ` · ${t(optionTagKey(selectedOption))} · ${t(
-                            'portfolios.heldLabel',
-                            {
-                              qty: positionQuantity.toFixed(0),
-                              unit: shareUnit,
-                            }
-                          )}`
-                        : ''}
-                    </small>
-                  </div>
-                  <div className="px">
-                    <span>
+                  <button
+                    type="button"
+                    className="trade-picker-trigger"
+                    data-testid="trade-instrument"
+                    aria-haspopup="listbox"
+                    aria-expanded={pickerOpen}
+                    onClick={() => setPickerOpen((open) => !open)}
+                  >
+                    <span className="who">
+                      <strong>{selectedOption?.name ?? '--'}</strong>
+                      <small>
+                        {selectedOption?.symbol}
+                        {selectedOption
+                          ? ` · ${t(optionTagKey(selectedOption))} · ${t(
+                              'portfolios.heldLabel',
+                              {
+                                qty: positionQuantity.toFixed(0),
+                                unit: shareUnit,
+                              }
+                            )}`
+                          : ''}
+                      </small>
+                    </span>
+                    <span className="px">
                       {displayPrice != null ? displayPrice.toFixed(2) : '--'}
                     </span>
-                  </div>
-                  <span className="chev" aria-hidden="true">
-                    ▾
-                  </span>
-                  <select
-                    id="trade-instrument"
-                    className="trade-picker-native"
-                    data-testid="trade-instrument"
-                    value={tradeInstrument ?? ''}
-                    onChange={(event) => {
-                      const id = Number(event.target.value)
-                      setTradeInstrument(id)
-                      void loadPrice(id)
-                    }}
-                  >
-                    {tradeOptions.map((option) => (
-                      <option key={option.id} value={option.id}>
-                        {option.name}
-                      </option>
-                    ))}
-                  </select>
+                    <span className="chev" aria-hidden="true">
+                      ▾
+                    </span>
+                  </button>
+
+                  {pickerOpen ? (
+                    <>
+                      <button
+                        type="button"
+                        className="trade-menu-scrim"
+                        tabIndex={-1}
+                        aria-hidden="true"
+                        onClick={() => setPickerOpen(false)}
+                      />
+                      <div
+                        className="trade-menu"
+                        role="listbox"
+                        data-testid="trade-instrument-menu"
+                      >
+                        {tradeOptions.map((option) => (
+                          <button
+                            key={option.id}
+                            type="button"
+                            role="option"
+                            aria-selected={option.id === tradeInstrument}
+                            data-testid="trade-instrument-option"
+                            className={`trade-menu-row ${
+                              option.id === tradeInstrument ? 'is-on' : ''
+                            }`}
+                            onClick={() => {
+                              setTradeInstrument(option.id)
+                              setPickerOpen(false)
+                              void loadPrice(option.id)
+                            }}
+                          >
+                            <span className="who">
+                              <strong>{option.name}</strong>
+                              <small>
+                                {option.symbol} · {t(optionTagKey(option))}
+                              </small>
+                            </span>
+                            {option.quantity > 0 ? (
+                              <small className="qty">
+                                {t('portfolios.heldLabel', {
+                                  qty: option.quantity.toFixed(0),
+                                  unit: unitOf(option),
+                                })}
+                              </small>
+                            ) : null}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  ) : null}
                 </div>
               </div>
 
@@ -898,14 +956,11 @@ export function PortfoliosPage() {
                 <span className="pf-dialog-label">
                   {t('portfolios.dateLabel')}
                 </span>
-                <label className="trade-amount is-compact">
-                  <input
-                    id="trade-date"
-                    type="date"
-                    value={tradeDate}
-                    onChange={(event) => setTradeDate(event.target.value)}
-                  />
-                </label>
+                <DateField
+                  value={tradeDate}
+                  onChange={setTradeDate}
+                  testId="trade-date"
+                />
               </div>
 
               <div className="trade-summary">

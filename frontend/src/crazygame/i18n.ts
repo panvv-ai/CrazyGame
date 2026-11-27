@@ -52,6 +52,8 @@ const zh = {
     chart: '走势图',
     required: '请完成必填项',
     unknownError: '操作失败，请稍后重试',
+    prevMonth: '上个月',
+    nextMonth: '下个月',
   },
   overview: {
     greeting: '只关注你真正认可的',
@@ -606,6 +608,8 @@ const en = {
     chart: 'Line chart',
     required: 'Complete the required fields',
     unknownError: 'Something went wrong. Try again.',
+    prevMonth: 'Previous month',
+    nextMonth: 'Next month',
   },
   overview: {
     greeting: 'Focus on the few that matter',

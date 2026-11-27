@@ -3507,16 +3507,23 @@ strong {
 /* ---------- trade dialog ---------- */
 .trade-picker {
   position: relative;
+}
+.trade-picker-trigger {
   display: flex;
   align-items: center;
   gap: 0.7rem;
+  width: 100%;
   padding: 0.6rem 0.8rem;
   border: 1px solid var(--color-rule-strong);
   border-radius: var(--radius-md);
   background: oklch(26% 0.04 255 / 0.8);
+  color: inherit;
+  text-align: left;
   cursor: pointer;
+  transition: border-color 160ms var(--ease-out);
 }
-.trade-picker:hover {
+.trade-picker-trigger:hover,
+.trade-picker-trigger[aria-expanded='true'] {
   border-color: oklch(74% 0.14 262 / 0.55);
 }
 .trade-picker .who {
@@ -3542,13 +3549,179 @@ strong {
   color: var(--color-faint);
   font-size: 0.75rem;
 }
-.trade-picker-native {
-  position: absolute;
+
+.trade-menu-scrim {
+  position: fixed;
   inset: 0;
+  z-index: 4;
+  border: 0;
+  background: transparent;
+  cursor: default;
+}
+.trade-menu {
+  position: absolute;
+  top: calc(100% + 0.35rem);
+  left: 0;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  max-height: 15rem;
+  overflow-y: auto;
+  padding: 0.28rem;
+  border: 1px solid var(--color-rule-strong);
+  border-radius: var(--radius-md);
+  background: oklch(22% 0.04 258 / 0.98);
+  box-shadow: 0 1.6rem 3.2rem -1rem oklch(5% 0.02 260 / 0.85);
+}
+.trade-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
   width: 100%;
-  height: 100%;
-  opacity: 0;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid transparent;
+  border-radius: 0.6rem;
+  background: none;
+  color: var(--color-ink-soft);
+  text-align: left;
   cursor: pointer;
+}
+.trade-menu-row:hover {
+  background: oklch(38% 0.05 255 / 0.45);
+}
+.trade-menu-row.is-on {
+  border-color: oklch(74% 0.14 262 / 0.45);
+  background: oklch(44% 0.09 262 / 0.38);
+  color: var(--color-ink);
+}
+.trade-menu-row .who {
+  min-width: 0;
+  flex: 1;
+}
+.trade-menu-row .who strong {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 610;
+}
+.trade-menu-row .who small,
+.trade-menu-row .qty {
+  font-family: var(--font-data);
+  font-size: 0.66rem;
+  color: var(--color-faint);
+}
+.trade-menu-row .qty {
+  flex: none;
+}
+
+.date-field {
+  position: relative;
+}
+.date-trigger {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--color-rule-strong);
+  border-radius: var(--radius-md);
+  background: oklch(21% 0.035 256 / 0.9);
+  color: var(--color-ink);
+  font-family: var(--font-data);
+  font-size: 0.85rem;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 160ms var(--ease-out);
+}
+.date-trigger:hover,
+.date-trigger[aria-expanded='true'] {
+  border-color: oklch(74% 0.14 262 / 0.55);
+}
+.date-trigger svg {
+  color: var(--color-faint);
+}
+.date-trigger .chev {
+  margin-left: auto;
+  color: var(--color-faint);
+  font-size: 0.72rem;
+}
+.calendar {
+  position: absolute;
+  bottom: calc(100% + 0.35rem);
+  left: 0;
+  z-index: 6;
+  width: 17rem;
+  padding: 0.7rem;
+  border: 1px solid var(--color-rule-strong);
+  border-radius: var(--radius-md);
+  background: oklch(22% 0.04 258 / 0.98);
+  box-shadow: 0 1.6rem 3.2rem -1rem oklch(5% 0.02 260 / 0.85);
+}
+.calendar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.5rem;
+}
+.calendar-title {
+  font-size: 0.8rem;
+  font-weight: 620;
+}
+.calendar-nav {
+  display: grid;
+  place-items: center;
+  width: 1.7rem;
+  height: 1.7rem;
+  border-radius: 50%;
+  border: 1px solid var(--color-rule);
+  background: var(--color-surface-soft);
+  color: var(--color-muted);
+  cursor: pointer;
+}
+.calendar-nav:hover {
+  color: var(--color-ink);
+  border-color: var(--color-rule-strong);
+}
+.calendar-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.15rem;
+  margin-bottom: 0.25rem;
+  font-family: var(--font-data);
+  font-size: 0.62rem;
+  color: var(--color-faint);
+  text-align: center;
+}
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.15rem;
+}
+.calendar-day {
+  height: 1.9rem;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  background: none;
+  color: var(--color-ink-soft);
+  font-family: var(--font-data);
+  font-size: 0.76rem;
+  cursor: pointer;
+}
+.calendar-day:hover:not(:disabled) {
+  background: oklch(40% 0.05 255 / 0.5);
+}
+.calendar-day.is-today {
+  border-color: var(--color-rule-strong);
+}
+.calendar-day.is-on {
+  color: oklch(99% 0.005 250);
+  background: oklch(54% 0.13 262 / 0.9);
+}
+.calendar-day:disabled {
+  color: var(--color-faint);
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .trade-dirs {
@@ -3663,13 +3836,6 @@ strong {
   font-size: 0.7rem;
   color: var(--color-faint);
   white-space: nowrap;
-}
-.trade-amount.is-compact {
-  padding-block: 0.35rem;
-}
-.trade-amount.is-compact input {
-  font-size: 0.9rem;
-  font-weight: 500;
 }
 
 .trade-summary {

@@ -141,6 +141,7 @@ export function AlertsPage() {
     } catch {
       // The badge stays decremented until the next load.
     }
+    window.dispatchEvent(new CustomEvent('crazygame:inbox-changed'))
   }
 
   async function markAll() {
@@ -155,6 +156,7 @@ export function AlertsPage() {
     } catch {
       // Same as above: optimistic state stands.
     }
+    window.dispatchEvent(new CustomEvent('crazygame:inbox-changed'))
   }
 
   return (

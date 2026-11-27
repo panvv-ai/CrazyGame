@@ -219,13 +219,51 @@ describe('PortfoliosPage', () => {
     renderPage()
 
     fireEvent.click(await screen.findByTestId('open-trade'))
+    fireEvent.click(screen.getByTestId('trade-instrument'))
 
-    const options = Array.from(
-      screen.getByTestId('trade-instrument').querySelectorAll('option')
-    ).map((option) => option.textContent)
+    const options = screen
+      .getAllByTestId('trade-instrument-option')
+      .map((option) => option.textContent ?? '')
+      .join(' | ')
 
     expect(options).toContain('Moutai')
     expect(options).toContain('CATL')
+  })
+
+  it('switches the instrument from the dropdown', async () => {
+    mockAll()
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('open-trade'))
+    fireEvent.click(screen.getByTestId('trade-instrument'))
+    fireEvent.click(
+      screen
+        .getAllByTestId('trade-instrument-option')
+        .find((option) => option.textContent?.includes('CATL')) as Element
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('trade-instrument').textContent).toContain('CATL')
+    })
+  })
+
+  it('picks a trade date from the calendar', async () => {
+    mockAll()
+    renderPage()
+
+    const now = new Date()
+    const iso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
+      2,
+      '0'
+    )}-01`
+
+    fireEvent.click(await screen.findByTestId('open-trade'))
+    fireEvent.click(screen.getByTestId('trade-date'))
+    fireEvent.click(document.querySelector(`[data-iso="${iso}"]`) as Element)
+
+    await waitFor(() => {
+      expect(screen.getByTestId('trade-date').textContent).toContain(iso)
+    })
   })
 
   it('edits the portfolio name and description', async () => {

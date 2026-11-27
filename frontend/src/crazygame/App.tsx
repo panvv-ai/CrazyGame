@@ -10,7 +10,6 @@ import {
   useNavigationType,
 } from 'react-router-dom'
 import {
-  Bell,
   Settings,
 } from 'lucide-react'
 import { m } from 'motion/react'
@@ -157,6 +156,10 @@ export default function App() {
 
   useEffect(() => {
     refreshUnread()
+    const onInboxChanged = () => refreshUnread()
+    window.addEventListener('crazygame:inbox-changed', onInboxChanged)
+    return () =>
+      window.removeEventListener('crazygame:inbox-changed', onInboxChanged)
   }, [location.pathname])
 
   useVisiblePolling(refreshUnread, 60_000)
@@ -206,6 +209,15 @@ export default function App() {
               {path === '/portfolios' ? (
                 <span className="nav-reco">{t('nav.recommended')}</span>
               ) : null}
+              {path === '/alerts' && unread > 0 ? (
+                <span
+                  className="dot-badge"
+                  data-testid="nav-unread"
+                  aria-label={t('nav.inbox')}
+                >
+                  {unread > 99 ? '99+' : unread}
+                </span>
+              ) : null}
             </NavLink>
           ))}
         </nav>
@@ -214,19 +226,6 @@ export default function App() {
             <i />
             {t('product.observing')}
           </span>
-          <button
-            className="utility-button"
-            onClick={() => navigate('/alerts')}
-            aria-label={t('nav.inbox')}
-            data-testid="inbox-bell"
-          >
-            <Bell size={17} />
-            {unread > 0 ? (
-              <span className="dot-badge" aria-hidden="true">
-                {unread > 99 ? '99+' : unread}
-              </span>
-            ) : null}
-          </button>
           <button
             className="utility-button"
             onClick={() => navigate('/settings')}
