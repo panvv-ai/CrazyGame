@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from src.crazygame.api.dependencies import get_session
-from src.crazygame.domain.models import Portfolio, PortfolioTrade
+from src.crazygame.domain.models import Portfolio, PortfolioReport, PortfolioTrade
+from src.crazygame.services.portfolio_report import report_dict
 from src.crazygame.services.portfolio_service import PortfolioError, PortfolioService
 
 router = APIRouter()
@@ -133,6 +134,37 @@ def portfolio_series(
         "portfolio_id": portfolio.id,
         "points": service.series(db, portfolio, days),
     }
+
+
+@router.get("/{portfolio_id}/report/latest")
+def latest_report(portfolio_id: int, db=Depends(get_session)):
+    _portfolio(db, portfolio_id)
+    row = db.scalars(
+        select(PortfolioReport)
+        .where(
+            PortfolioReport.portfolio_id == portfolio_id,
+            PortfolioReport.status == "success",
+        )
+        .order_by(PortfolioReport.trade_date.desc(), PortfolioReport.id.desc())
+        .limit(1)
+    ).first()
+    if row is None:
+        return Response(status_code=204)
+    return report_dict(row)
+
+
+@router.get("/{portfolio_id}/report/{trade_date}")
+def report_by_date(portfolio_id: int, trade_date: str, db=Depends(get_session)):
+    _portfolio(db, portfolio_id)
+    row = db.scalar(
+        select(PortfolioReport).where(
+            PortfolioReport.portfolio_id == portfolio_id,
+            PortfolioReport.trade_date == trade_date,
+        )
+    )
+    if row is None or row.status != "success":
+        raise HTTPException(404, "report not found")
+    return report_dict(row)
 
 
 @router.get("/{portfolio_id}/trades")
