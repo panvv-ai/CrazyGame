@@ -169,6 +169,7 @@ export interface AppSettings {
   news: NewsSettings
   daily_review_channel_ids: number[]
   daily_review_enabled: boolean
+  disclaimer_dismissed?: boolean
 }
 
 export interface DailyReview {

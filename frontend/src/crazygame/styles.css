@@ -2550,3 +2550,72 @@ strong {
   }
 }
 
+/* ---------- AI disclaimer banner ---------- */
+.ai-banner {
+  position: sticky;
+  top: var(--topbar-height, 3.75rem);
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.55rem clamp(1rem, 3vw, 2.5rem);
+  background: oklch(38% 0.085 60 / 0.62);
+  border-bottom: 1px solid oklch(82% 0.11 68 / 0.32);
+  backdrop-filter: blur(16px);
+  font-size: 0.78rem;
+  color: oklch(93% 0.045 72);
+}
+
+.ai-banner .ico {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 0.4rem;
+  background: oklch(70% 0.13 68 / 0.35);
+  border: 1px solid oklch(84% 0.11 70 / 0.45);
+  font-family: var(--font-data);
+  font-size: 0.6rem;
+}
+
+.ai-banner p {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+}
+
+.banner-close {
+  flex: none;
+  width: 1.9rem;
+  height: 1.9rem;
+  border-radius: 50%;
+  border: 1px solid oklch(84% 0.08 70 / 0.35);
+  background: none;
+  color: oklch(90% 0.05 72);
+  cursor: pointer;
+  line-height: 1;
+  font-size: 1rem;
+}
+
+.banner-close:hover {
+  background: oklch(70% 0.1 68 / 0.25);
+}
+
+/* ---------- new badge ---------- */
+.badge-new {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--font-data);
+  font-size: 0.58rem;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  padding: 0.06rem 0.34rem;
+  border-radius: 0.26rem;
+  color: oklch(98% 0.01 250);
+  background: linear-gradient(135deg, var(--color-accent), var(--color-cyan));
+  box-shadow: 0 0 12px oklch(70% 0.16 262 / 0.55);
+}
+

@@ -10,10 +10,15 @@ const zh = {
     observing: '行情已更新',
     disclaimer: '数据仅供个人决策参考，不构成投资建议。',
   },
+  disclaimer: {
+    text: 'AI 生成内容，仅供参考。仓位解读、持仓建议与诊断报告均由大模型生成，可能出错或滞后于行情，不构成任何投资建议。',
+    dismiss: '关闭免责声明',
+  },
   nav: {
     overview: '总览',
     watchlist: '自选',
     groups: '组合',
+    portfolios: '组合',
     holdings: '持仓',
     alerts: '提醒',
     ai: 'AI',
@@ -21,6 +26,7 @@ const zh = {
     primary: '主导航',
   },
   common: {
+    newLabel: 'new',
     add: '添加',
     save: '保存',
     cancel: '取消',
@@ -431,10 +437,15 @@ const en = {
     observing: 'Quotes updated',
     disclaimer: 'For personal research only. Not investment advice.',
   },
+  disclaimer: {
+    text: 'AI-generated content, for reference only. Position reviews, suggestions and diagnosis reports come from a large language model, may be wrong or out of date, and are not investment advice.',
+    dismiss: 'Dismiss disclaimer',
+  },
   nav: {
     overview: 'Overview',
     watchlist: 'Watchlist',
     groups: 'Groups',
+    portfolios: 'Portfolios',
     holdings: 'Holdings',
     alerts: 'Alerts',
     ai: 'AI',
@@ -442,6 +453,7 @@ const en = {
     primary: 'Primary navigation',
   },
   common: {
+    newLabel: 'new',
     add: 'Add',
     save: 'Save',
     cancel: 'Cancel',

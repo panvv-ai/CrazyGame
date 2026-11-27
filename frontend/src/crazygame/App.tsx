@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   NavLink,
@@ -10,21 +10,18 @@ import {
   useNavigationType,
 } from 'react-router-dom'
 import {
-  Languages,
   Orbit,
   Settings,
-  Sparkles,
 } from 'lucide-react'
 import { m } from 'motion/react'
 
 import { api } from './api'
 import { changeLanguage, default as i18n } from './i18n'
-import type { Language } from './lib'
 import { PageTransition } from './components/transitions'
+import { DisclaimerBanner } from './components/DisclaimerBanner'
 import { OverviewPage } from './pages/Overview'
 import { WatchlistPage } from './pages/Watchlist'
 import { GroupsPage } from './pages/Groups'
-import { HoldingsPage } from './pages/Holdings'
 import { AlertsPage } from './pages/Alerts'
 import { SettingsPage } from './pages/Settings'
 import { Loading } from './components/ui'
@@ -140,35 +137,19 @@ function AuroraBackground() {
   )
 }
 
-function LanguageButton({ onChanged }: { onChanged?: () => void }) {
-  const { t, i18n: instance } = useTranslation()
-  const next: Language = instance.language === 'zh-CN' ? 'en-US' : 'zh-CN'
-  return (
-    <button
-      className="utility-button"
-      title={t(next === 'zh-CN' ? 'settings.switchToChinese' : 'settings.switchToEnglish')}
-      onClick={async () => {
-        await changeLanguage(next)
-        onChanged?.()
-      }}
-    >
-      <Languages size={16} />
-      <span>{next === 'zh-CN' ? t('settings.chineseShort') : 'EN'}</span>
-    </button>
-  )
-}
-
 export default function App() {
   const { t } = useTranslation()
   const location = useLocation()
   const navigate = useNavigate()
   const navigationType = useNavigationType()
   const direction = navigationType === 'POP' ? -1 : 1
+  const [bannerDismissed, setBannerDismissed] = useState(true)
   useScrollMemory(location.pathname, navigationType)
 
   useEffect(() => {
     api.settings()
       .then((settings) => {
+        setBannerDismissed(Boolean(settings.disclaimer_dismissed))
         if (settings.language !== i18n.language) {
           return changeLanguage(settings.language)
         }
@@ -176,12 +157,13 @@ export default function App() {
       .catch(() => undefined)
   }, [])
 
-  async function syncLanguage() {
+  async function dismissBanner() {
+    setBannerDismissed(true)
     try {
       const current = await api.settings()
-      await api.updateSettings({ ...current, language: i18n.language as Language })
+      await api.updateSettings({ ...current, disclaimer_dismissed: true })
     } catch {
-      // The visible language still switches locally.
+      // The banner stays dismissed for this session even if saving fails.
     }
   }
 
@@ -217,15 +199,6 @@ export default function App() {
             {t('product.observing')}
           </span>
           <button
-            className="ai-button"
-            onClick={() => navigate('/ai')}
-            aria-label={t('nav.ai')}
-          >
-            <Sparkles size={16} />
-            <span>{t('nav.ai')}</span>
-          </button>
-          <LanguageButton onChanged={syncLanguage} />
-          <button
             className="utility-button"
             onClick={() => navigate('/settings')}
             aria-label={t('nav.settings')}
@@ -235,13 +208,14 @@ export default function App() {
         </div>
       </header>
 
+      <DisclaimerBanner dismissed={bannerDismissed} onDismiss={dismissBanner} />
+
       <main className="main-content">
         <PageTransition routeKey={location.pathname} direction={direction}>
           <Routes location={location}>
             <Route path="/" element={<OverviewPage />} />
             <Route path="/watchlist" element={<WatchlistPage />} />
-            <Route path="/groups" element={<GroupsPage />} />
-            <Route path="/holdings" element={<HoldingsPage />} />
+            <Route path="/portfolios" element={<GroupsPage />} />
             <Route path="/alerts" element={<AlertsPage />} />
             <Route
               path="/ai"
