@@ -99,3 +99,83 @@ def positions_from_trades(trades: Sequence[Trade]) -> dict[int, Position]:
             position.quantity = 0.0
             position.cost_basis = 0.0
     return positions
+
+
+def cash_balance(trades: Sequence[Trade], capital: float | None) -> float:
+    """剩余现金；未设置本金时不计算现金，恒为 0。"""
+    if capital is None:
+        return 0.0
+    cash = float(capital)
+    for trade in trades:
+        if trade.side == "buy":
+            cash -= trade.amount
+        elif trade.side == "sell":
+            cash += trade.amount
+    return cash
+
+
+def _price_at(history: dict[date, float], day: date) -> float | None:
+    """取 ``day`` 当日或之前最近的收盘价。"""
+    candidates = [point_date for point_date in history if point_date <= day]
+    if not candidates:
+        return None
+    return history[max(candidates)]
+
+
+def time_weighted_series(
+    trades: Sequence[Trade],
+    prices: dict[int, dict[date, float]],
+    dates: Sequence[date],
+    capital: float | None,
+) -> list[SeriesPoint]:
+    """把流水逐日重放成时间加权收益曲线，起点固定为 100。
+
+    设置本金时买入只是现金与持仓之间的内部转移，不计外部现金流；未设本金时
+    买入记为流入、卖出记为流出，并按日剔除，避免注资抬高收益率。
+    """
+    ordered_dates = sorted({day for day in dates})
+    output: list[SeriesPoint] = []
+    previous_total: float | None = None
+    for day in ordered_dates:
+        active = [trade for trade in trades if trade.trade_date <= day]
+        positions = positions_from_trades(active)
+        market_value = 0.0
+        for instrument_id, position in positions.items():
+            price = _price_at(prices.get(instrument_id, {}), day)
+            if price is None:
+                continue
+            market_value += position.quantity * price
+        total = market_value + cash_balance(active, capital)
+
+        if previous_total is None:
+            output.append(SeriesPoint(date=day, value=100.0, daily_return=0.0))
+            previous_total = total
+            continue
+
+        flow = 0.0
+        if capital is None:
+            for trade in active:
+                if trade.trade_date != day:
+                    continue
+                flow += trade.amount if trade.side == "buy" else -trade.amount
+
+        if previous_total <= 0:
+            daily_return = 0.0
+            value = output[-1].value
+        else:
+            daily_return = (total - flow) / previous_total - 1.0
+            value = output[-1].value * (1.0 + daily_return)
+        output.append(SeriesPoint(date=day, value=value, daily_return=daily_return))
+        previous_total = total
+    return output
+
+
+def positive_streak(points: Sequence[SeriesPoint]) -> int:
+    """从最后一个交易日往前数连续正收益的天数。"""
+    streak = 0
+    for point in reversed(list(points)):
+        if point.daily_return > 0:
+            streak += 1
+        else:
+            break
+    return streak
