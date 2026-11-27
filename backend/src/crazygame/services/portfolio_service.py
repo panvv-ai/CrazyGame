@@ -97,7 +97,14 @@ class PortfolioService:
             portfolio.capital,
         )
 
-    def _metrics(self, portfolio: Portfolio, rows: list[PortfolioTrade], quotes) -> dict:
+    def _metrics(
+        self,
+        portfolio: Portfolio,
+        rows: list[PortfolioTrade],
+        quotes,
+        *,
+        include_streak: bool = True,
+    ) -> dict:
         trades = [self._to_trade(row) for row in rows]
         positions = positions_from_trades(trades)
         instruments = {}
@@ -153,13 +160,16 @@ class PortfolioService:
             if cost_basis > 0
             else None,
             "realized_pnl": round(realized, 2),
-            "streak": positive_streak(self._series(portfolio, rows, STREAK_DAYS)),
+            "invested": round(cost_basis, 2),
+            "streak": positive_streak(self._series(portfolio, rows, STREAK_DAYS))
+            if include_streak
+            else 0,
             "position_count": sum(
                 1 for position in positions.values() if position.quantity > 0
             ),
         }
 
-    def summary(self, db, portfolio: Portfolio) -> dict:
+    def summary(self, db, portfolio: Portfolio, *, include_streak: bool = True) -> dict:
         rows = self.trade_rows(db, portfolio.id)
         quotes = (
             self.quote_service.fetch_quotes(
@@ -168,7 +178,7 @@ class PortfolioService:
             if rows
             else {}
         )
-        return self._metrics(portfolio, rows, quotes)
+        return self._metrics(portfolio, rows, quotes, include_streak=include_streak)
 
     def detail(self, db, portfolio: Portfolio) -> dict:
         rows = self.trade_rows(db, portfolio.id)
