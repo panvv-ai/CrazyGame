@@ -243,15 +243,25 @@ class AIAgentRunner:
         progress_callback=None,
     ) -> tuple[PreparedAnswer, list[dict]]:
         instrument = self.context.get("instrument", {})
+        portfolio = self.context.get("portfolio")
+        if portfolio:
+            scope_line = (
+                f"当前主组合：{portfolio.get('name', '')}，"
+                f"市值 {portfolio.get('market_value', 0):.2f}"
+                f"{portfolio.get('currency', '')}，"
+                f"今日 {portfolio.get('day_change', 0):+.2f}，"
+                f"累计 {(portfolio.get('total_pnl_pct') or 0):+.2f}%，"
+                f"仓位 {round((portfolio.get('position_ratio') or 0) * 100, 1)}%。"
+                "请结合该组合的持仓与成本回答，不要臆造未提供的持仓。"
+            )
+        else:
+            scope_line = (
+                f"当前主标的：{instrument.get('name', '')} "
+                f"({instrument.get('symbol', '')})。所有工具已由服务端绑定该标的。"
+            )
         messages: list[dict] = [
             {"role": "system", "content": _system_prompt(self.language)},
-            {
-                "role": "system",
-                "content": (
-                    f"当前主标的：{instrument.get('name', '')} "
-                    f"({instrument.get('symbol', '')})。所有工具已由服务端绑定该标的。"
-                ),
-            },
+            {"role": "system", "content": scope_line},
             *history[-12:],
             {"role": "user", "content": message},
         ]
@@ -342,6 +352,8 @@ class AIAgentRunner:
             if not tool_log:
                 authoritative = {
                     "quote": self.context.get("quote", {}),
+                    "portfolio": self.context.get("portfolio"),
+                    "positions": self.context.get("positions", []),
                     "price_history": self.context.get("price_history", [])[-60:],
                     "technical": self.context.get("technical", {}),
                     "holding": self.context.get("holding"),

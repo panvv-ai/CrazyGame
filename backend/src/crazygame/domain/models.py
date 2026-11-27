@@ -195,6 +195,9 @@ class AIChatSession(Base):
     active_instrument_id: Mapped[int | None] = mapped_column(
         ForeignKey("instruments.id", ondelete="SET NULL"), nullable=True
     )
+    active_portfolio_id: Mapped[int | None] = mapped_column(
+        ForeignKey("portfolios.id", ondelete="SET NULL"), nullable=True
+    )
     title: Mapped[str] = mapped_column(String(160), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now)

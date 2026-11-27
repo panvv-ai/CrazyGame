@@ -5,8 +5,9 @@ from datetime import datetime, timezone
 
 from sqlalchemy import select
 
-from src.crazygame.domain.models import AIReport, AlertRule
+from src.crazygame.domain.models import AIReport, AlertRule, Portfolio
 from src.crazygame.services.ai_technical import build_technical_snapshot
+from src.crazygame.services.portfolio_service import PortfolioService
 
 
 class UnsupportedAIInstrument(ValueError):
@@ -18,6 +19,53 @@ class AIContextService:
         self.session_factory = session_factory
         self.quote_service = quote_service
         self.news_service = news_service
+
+    def build_portfolio(self, portfolio_id: int, *, language: str) -> dict:
+        """组装整组持仓上下文，供组合问答与组合诊断使用。"""
+        with self.session_factory() as db:
+            portfolio = db.get(Portfolio, portfolio_id)
+            if portfolio is None:
+                raise ValueError("portfolio_not_found")
+            service = PortfolioService(
+                session_factory=self.session_factory,
+                quote_service=self.quote_service,
+            )
+            detail = service.detail(db, portfolio)
+
+        return {
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "kind": "portfolio",
+            "language": language,
+            "portfolio": {
+                "id": detail["id"],
+                "name": detail["name"],
+                "scope": detail["scope"],
+                "currency": detail["currency"],
+                "market_value": detail["market_value"],
+                "day_change": detail["day_change"],
+                "day_change_pct": detail["day_change_pct"],
+                "total_pnl": detail["total_pnl"],
+                "total_pnl_pct": detail["total_pnl_pct"],
+                "position_ratio": detail["position_ratio"],
+                "cash": detail["cash"],
+                "streak": detail["streak"],
+            },
+            "positions": [
+                {
+                    "name": item["name"],
+                    "symbol": item["symbol"],
+                    "quantity": item["quantity"],
+                    "average_cost": item["average_cost"],
+                    "current_price": item["current_price"],
+                    "market_value": item["market_value"],
+                    "unrealized_pnl": item["unrealized_pnl"],
+                    "weight": item["weight"],
+                }
+                for item in detail["positions"]
+            ],
+            "trades_recent": detail["trades"][:10],
+            "data_quality": {"level": "good", "limitations": []},
+        }
 
     def build(
         self,

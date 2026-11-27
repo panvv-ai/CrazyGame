@@ -5,6 +5,8 @@ import logging
 import queue
 import threading
 import uuid
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -12,7 +14,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 
 from src.crazygame.core.timeutils import iso_utc
-from src.crazygame.domain.models import AIReport, AppSetting, Instrument
+from src.crazygame.domain.models import AIReport, AppSetting, Instrument, Portfolio
 from src.crazygame.services.ai import classify_ai_error, resolve_runtime_ai_client
 from src.crazygame.services.ai_agent import AIAgentRunner
 from src.crazygame.services.ai_chat import AIChatService, instrument_payload
@@ -21,6 +23,8 @@ from src.crazygame.services.ai_report import (
     AIReportGenerationError,
     AIReportService,
 )
+from src.crazygame.services.portfolio_report import PortfolioReportService
+from src.crazygame.services.portfolio_service import PortfolioService
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -30,6 +34,7 @@ class ChatPayload(BaseModel):
     message: str
     session_id: str | None = None
     instrument_id: int | None = None
+    portfolio_id: int | None = None
 
 
 class ReportPayload(BaseModel):
@@ -101,6 +106,7 @@ def chat_stream(payload: ChatPayload, request: Request):
             message=payload.message,
             session_id=payload.session_id,
             instrument_id=payload.instrument_id,
+            portfolio_id=payload.portfolio_id,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -112,9 +118,14 @@ def chat_stream(payload: ChatPayload, request: Request):
             "request_id": turn.request_id,
             "session_id": turn.session_id,
             "active_instrument": instrument_payload(turn.instrument),
+            "active_portfolio": (
+                {"id": turn.portfolio.id, "name": turn.portfolio.name}
+                if turn.portfolio is not None
+                else None
+            ),
         }
         yield _sse(accepted)
-        if turn.instrument is None:
+        if turn.instrument is None and turn.portfolio is None:
             message = "请明确提供股票代码，或从搜索结果中选择一个标的。"
             chat_service.save_assistant(turn.session_id, message)
             yield _sse(
@@ -161,11 +172,17 @@ def chat_stream(payload: ChatPayload, request: Request):
                     )
                     events.put(event)
 
-                context = request.app.state.ai_context_service.build(
-                    turn.instrument,
-                    language=language,
-                    include_news=_news_enabled(request),
-                )
+                if turn.portfolio is not None:
+                    context = request.app.state.ai_context_service.build_portfolio(
+                        turn.portfolio.id,
+                        language=language,
+                    )
+                else:
+                    context = request.app.state.ai_context_service.build(
+                        turn.instrument,
+                        language=language,
+                        include_news=_news_enabled(request),
+                    )
                 runner = AIAgentRunner(
                     ai_client=ai,
                     context=context,
@@ -275,6 +292,27 @@ def delete_chat_session(session_id: str, request: Request):
     if not deleted:
         raise HTTPException(404, "chat session not found")
     return {"ok": True}
+
+
+@router.post("/portfolio/{portfolio_id}/report")
+def portfolio_report(portfolio_id: int, request: Request):
+    """按需生成组合诊断报告；未配置 AI 时明确返回 503。"""
+    with request.app.state.session_factory() as db:
+        if db.get(Portfolio, portfolio_id) is None:
+            raise HTTPException(404, "portfolio not found")
+    ai = _resolve_ai(request)
+    if ai is None:
+        raise HTTPException(503, detail={"code": "ai_not_configured"})
+    service = PortfolioReportService(
+        session_factory=request.app.state.session_factory,
+        portfolio_service=PortfolioService(
+            session_factory=request.app.state.session_factory,
+            quote_service=request.app.state.quote_service,
+        ),
+        ai_client=ai,
+    )
+    today = datetime.now(ZoneInfo(request.app.state.config.app_timezone)).date()
+    return service.generate_one(portfolio_id, today, language=_language(request))
 
 
 @router.post("/reports/stream")

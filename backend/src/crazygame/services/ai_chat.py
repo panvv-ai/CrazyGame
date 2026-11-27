@@ -9,7 +9,12 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 
 from src.crazygame.core.timeutils import iso_utc
-from src.crazygame.domain.models import AIChatMessage, AIChatSession, Instrument
+from src.crazygame.domain.models import (
+    AIChatMessage,
+    AIChatSession,
+    Instrument,
+    Portfolio,
+)
 from src.crazygame.services.catalog import search_instruments
 
 _COMMON_ENGLISH_TOKENS = {
@@ -44,6 +49,7 @@ class PreparedChatTurn:
     candidates: list[dict]
     history: list[dict]
     message: str
+    portfolio: Portfolio | None = None
 
 
 def _instrument_dict(instrument: Instrument) -> dict:
@@ -150,6 +156,7 @@ class AIChatService:
         message: str,
         session_id: str | None = None,
         instrument_id: int | None = None,
+        portfolio_id: int | None = None,
     ) -> PreparedChatTurn:
         text = message.strip()
         if not text:
@@ -175,9 +182,14 @@ class AIChatService:
                 for row in reversed(history_rows)
             ]
 
-            instrument = db.get(Instrument, instrument_id) if instrument_id else None
+            portfolio = db.get(Portfolio, portfolio_id) if portfolio_id else None
+            instrument = (
+                db.get(Instrument, instrument_id)
+                if instrument_id and portfolio is None
+                else None
+            )
             candidates: list[dict] = []
-            if instrument is None:
+            if instrument is None and portfolio is None:
                 candidates = self._candidates_from_message(text)
                 if len(candidates) == 1:
                     candidate = candidates[0]
@@ -205,8 +217,12 @@ class AIChatService:
                 instrument = None
                 candidates = []
 
-            if instrument is not None:
+            if portfolio is not None:
+                session.active_portfolio_id = portfolio.id
+                session.active_instrument_id = None
+            elif instrument is not None:
                 session.active_instrument_id = instrument.id
+                session.active_portfolio_id = None
                 if (
                     previous_instrument_id is not None
                     and previous_instrument_id != instrument.id
@@ -232,6 +248,7 @@ class AIChatService:
             candidates=candidates if active is None else [],
             history=history,
             message=text,
+            portfolio=portfolio,
         )
 
     def save_assistant(
