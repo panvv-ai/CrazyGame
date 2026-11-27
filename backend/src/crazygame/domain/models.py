@@ -308,3 +308,84 @@ class AppSetting(Base):
     value: Mapped[str] = mapped_column(Text, default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now)
 
+
+class Portfolio(Base):
+    """一套模拟持仓；成员与成本由 PortfolioTrade 流水推导，不单独存持仓行。"""
+    __tablename__ = "portfolios"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str] = mapped_column(String(500), default="")
+    scope: Mapped[str] = mapped_column(String(16), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), default="CNY")
+    capital: Mapped[float | None] = mapped_column(Float, nullable=True)
+    report_subscribed: Mapped[bool] = mapped_column(Boolean, default=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    trades: Mapped[list[PortfolioTrade]] = relationship(
+        back_populates="portfolio", cascade="all, delete-orphan", lazy="selectin"
+    )
+
+
+class PortfolioTrade(Base):
+    """一次买入或卖出；价格固定为调仓当日收盘价。"""
+    __tablename__ = "portfolio_trades"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    portfolio_id: Mapped[int] = mapped_column(
+        ForeignKey("portfolios.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    instrument_id: Mapped[int] = mapped_column(
+        ForeignKey("instruments.id", ondelete="CASCADE"), nullable=False
+    )
+    side: Mapped[str] = mapped_column(String(8), nullable=False)
+    trade_date: Mapped[str] = mapped_column(String(10), nullable=False)
+    input_mode: Mapped[str] = mapped_column(String(16), default="amount")
+    amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    quantity: Mapped[float] = mapped_column(Float, nullable=False)
+    price: Mapped[float] = mapped_column(Float, nullable=False)
+    note: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    portfolio: Mapped[Portfolio] = relationship(back_populates="trades")
+    instrument: Mapped[Instrument] = relationship(lazy="joined")
+
+
+class PortfolioReport(Base):
+    """单个组合单个交易日的日报；纯数据永远生成，LLM 解读可缺省。"""
+    __tablename__ = "portfolio_reports"
+    __table_args__ = (
+        UniqueConstraint("portfolio_id", "trade_date", name="uq_report_portfolio_date"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    portfolio_id: Mapped[int] = mapped_column(
+        ForeignKey("portfolios.id", ondelete="CASCADE"), nullable=False
+    )
+    trade_date: Mapped[str] = mapped_column(String(10), nullable=False)
+    language: Mapped[str] = mapped_column(String(16), default="zh-CN")
+    status: Mapped[str] = mapped_column(String(24), default="pending")
+    payload_json: Mapped[str] = mapped_column(Text, default="{}")
+    content_markdown: Mapped[str] = mapped_column(Text, default="")
+    model_label: Mapped[str] = mapped_column(String(120), default="")
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now)
+    portfolio: Mapped[Portfolio] = relationship(lazy="joined")
+
+
+class InboxMessage(Base):
+    """应用内消息中心；日报生成与提醒命中都会写入这里。"""
+    __tablename__ = "inbox_messages"
+    __table_args__ = (Index("ix_inbox_created", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), default="system")
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    ref_kind: Mapped[str] = mapped_column(String(16), default="")
+    ref_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+
