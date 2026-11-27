@@ -113,25 +113,12 @@ export function AIPage() {
   async function loadShell() {
     setLoadingPage(true)
     try {
-      const [watchlistPayload, holdingPayload, sessionPayload] = await Promise.all([
+      const [watchlistPayload, sessionPayload] = await Promise.all([
         api.watchlistQuotes(),
-        api.holdings(),
         aiApi.sessions(),
       ])
       const byIdentity = new Map<string, AIInstrument>()
       for (const item of watchlistPayload.items) {
-        byIdentity.set(`${item.market}:${item.symbol}:${item.asset_type}`, {
-          id: item.instrument_id,
-          symbol: item.symbol,
-          name: item.name,
-          market: item.market,
-          asset_type: item.asset_type,
-          currency: item.currency,
-          quote_mode: item.quote_mode,
-          quote: item.quote,
-        })
-      }
-      for (const item of holdingPayload.items) {
         byIdentity.set(`${item.market}:${item.symbol}:${item.asset_type}`, {
           id: item.instrument_id,
           symbol: item.symbol,

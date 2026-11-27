@@ -2,13 +2,6 @@ export type Market = 'CN' | 'HK' | 'US' | 'FUND'
 export type AssetType = 'stock' | 'listed_etf' | 'open_end_fund'
 export type WatchlistKind = 'stock' | 'fund'
 export type Freshness = 'live' | 'delayed' | 'stale' | 'estimated' | 'official_nav'
-export type GroupScope =
-  | 'stock_cn'
-  | 'stock_hk'
-  | 'stock_us'
-  | 'fund_listed'
-  | 'fund_open_end'
-  | 'mixed'
 
 export interface Instrument {
   id?: number
@@ -41,52 +34,6 @@ export interface WatchlistItem extends Instrument {
   sort_order: number
   created_at?: string
   quote?: Quote | null
-}
-
-export interface GroupMember extends Instrument {
-  instrument_id: number
-  weight: number
-  normalized_weight: number
-}
-
-export interface AssetGroup {
-  id: number
-  name: string
-  description: string
-  scope: GroupScope
-  members: GroupMember[]
-  day_change_pct?: number | null
-  coverage?: number
-}
-
-export interface GroupPoint {
-  date: string
-  value: number
-  coverage: number
-}
-
-export interface GroupMemberPoint {
-  instrument_id: number
-  name: string
-  symbol: string
-  points: Array<{ date: string; value: number }>
-}
-
-export interface PortfolioSeries {
-  currency: string
-  points: GroupPoint[]
-}
-
-export interface Holding extends Instrument {
-  id: number
-  instrument_id: number
-  quantity: number
-  average_cost: number
-  note: string
-  current_price: number | null
-  market_value: number | null
-  unrealized_pnl: number | null
-  quote: Quote | null
 }
 
 export interface AlertRule extends Instrument {
@@ -452,5 +399,60 @@ export interface OverviewInsight {
   generated_at: string
   content_markdown: string
   model_label: string
+}
+
+// Still referenced by the Android local store (mobileApi); the web client no longer uses these.
+export type GroupScope =
+  | 'stock_cn'
+  | 'stock_hk'
+  | 'stock_us'
+  | 'fund_listed'
+  | 'fund_open_end'
+  | 'mixed'
+
+export interface GroupMember extends Instrument {
+  instrument_id: number
+  weight: number
+  normalized_weight: number
+}
+
+export interface AssetGroup {
+  id: number
+  name: string
+  description: string
+  scope: GroupScope
+  members: GroupMember[]
+  day_change_pct?: number | null
+  coverage?: number
+}
+
+export interface GroupPoint {
+  date: string
+  value: number
+  coverage: number
+}
+
+export interface GroupMemberPoint {
+  instrument_id: number
+  name: string
+  symbol: string
+  points: Array<{ date: string; value: number }>
+}
+
+export interface PortfolioSeries {
+  currency: string
+  points: GroupPoint[]
+}
+
+export interface Holding extends Instrument {
+  id: number
+  instrument_id: number
+  quantity: number
+  average_cost: number
+  note: string
+  current_price: number | null
+  market_value: number | null
+  unrealized_pnl: number | null
+  quote: Quote | null
 }
 

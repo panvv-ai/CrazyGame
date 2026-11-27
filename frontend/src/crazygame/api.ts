@@ -2,12 +2,8 @@ import type {
   AlertHit,
   AlertRule,
   AppSettings,
-  AssetGroup,
   CreatedAlertRule,
   DailyReview,
-  GroupMemberPoint,
-  GroupPoint,
-  Holding,
   InboxMessage,
   Instrument,
   NotifyChannel,
@@ -15,7 +11,6 @@ import type {
   OverviewInsight,
   PortfolioDetail,
   PortfolioReport,
-  PortfolioSeries,
   PortfolioSummary,
   PortfolioTrade,
   RankingItem,
@@ -96,28 +91,6 @@ export const api = {
     request<{ points: Array<{ date: string; value: number }> }>(
       `/instruments/${id}/series?days=${days}`
     ),
-
-  groups: () => request<{ items: AssetGroup[] }>('/groups'),
-  groupSummary: (id: number) => request<AssetGroup>(`/groups/${id}/summary`),
-  groupSeries: (id: number, days = 365) =>
-    request<{ points: GroupPoint[]; members: GroupMemberPoint[] }>(
-      `/groups/${id}/series?days=${days}`
-    ),
-  createGroup: (payload: { name: string; description: string; members: Array<{ instrument_id: number; weight: number }> }) =>
-    request<AssetGroup>('/groups', { method: 'POST', body: JSON.stringify(payload) }),
-  updateGroup: (id: number, payload: { name: string; description: string; members: Array<{ instrument_id: number; weight: number }> }) =>
-    request<AssetGroup>(`/groups/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
-  removeGroup: (id: number) => request<{ ok: boolean }>(`/groups/${id}`, { method: 'DELETE' }),
-
-  holdings: () => request<{ items: Holding[] }>('/holdings'),
-  holdingSeries: (days = 365) =>
-    request<{ series: PortfolioSeries[] }>(`/holdings/series?days=${days}`),
-  upsertHolding: (payload: { instrument_id: number; quantity: number; average_cost: number; note: string }) =>
-    request<{ ok: boolean; id: number }>('/holdings', {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    }),
-  removeHolding: (id: number) => request<{ ok: boolean }>(`/holdings/${id}`, { method: 'DELETE' }),
 
   alerts: () => request<{ items: AlertRule[] }>('/alerts'),
   alertHits: () => request<{ items: AlertHit[] }>('/alerts/hits'),

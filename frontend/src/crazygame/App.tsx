@@ -21,7 +21,7 @@ import { PageTransition } from './components/transitions'
 import { DisclaimerBanner } from './components/DisclaimerBanner'
 import { OverviewPage } from './pages/Overview'
 import { WatchlistPage } from './pages/Watchlist'
-import { GroupsPage } from './pages/Groups'
+import { PortfoliosPage } from './pages/Portfolios'
 import { AlertsPage } from './pages/Alerts'
 import { SettingsPage } from './pages/Settings'
 import { Loading } from './components/ui'
@@ -215,7 +215,7 @@ export default function App() {
           <Routes location={location}>
             <Route path="/" element={<OverviewPage />} />
             <Route path="/watchlist" element={<WatchlistPage />} />
-            <Route path="/portfolios" element={<GroupsPage />} />
+            <Route path="/portfolios" element={<PortfoliosPage />} />
             <Route path="/alerts" element={<AlertsPage />} />
             <Route
               path="/ai"

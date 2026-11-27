@@ -1,0 +1,163 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { api } from '../api'
+import '../i18n'
+import { PortfoliosPage } from './Portfolios'
+
+vi.mock('../api', () => ({
+  api: {
+    portfolios: vi.fn(),
+    portfolio: vi.fn(),
+    portfolioSeries: vi.fn(),
+    portfolioReportLatest: vi.fn(),
+    updatePortfolio: vi.fn(),
+    addTrade: vi.fn(),
+    search: vi.fn(),
+    instrumentSeries: vi.fn(),
+  },
+}))
+
+const summary = {
+  id: 1,
+  name: 'Steady core',
+  description: '',
+  scope: 'cn' as const,
+  currency: 'CNY',
+  capital: 20000,
+  report_subscribed: false,
+  created_at: '2026-03-12T00:00:00',
+  market_value: 3020,
+  total_value: 20020,
+  cash: 17000,
+  cash_overdrawn: false,
+  position_ratio: 0.1509,
+  day_change: 20,
+  day_change_pct: 0.67,
+  total_pnl: 20,
+  total_pnl_pct: 15.8,
+  realized_pnl: 0,
+  invested: 3000,
+  streak: 4,
+  position_count: 1,
+}
+
+const detail = {
+  ...summary,
+  positions: [
+    {
+      instrument_id: 11,
+      symbol: '600519',
+      name: 'Moutai',
+      market: 'CN',
+      asset_type: 'stock',
+      quantity: 2,
+      average_cost: 1500,
+      current_price: 1510,
+      market_value: 3020,
+      unrealized_pnl: 20,
+      weight: 1,
+      quote: null,
+    },
+  ],
+  trades: [
+    {
+      id: 9,
+      instrument_id: 11,
+      name: 'Moutai',
+      symbol: '600519',
+      side: 'buy',
+      trade_date: '2026-11-24',
+      input_mode: 'amount',
+      quantity: 2,
+      amount: 3000,
+      price: 1500,
+      note: '',
+      priced_at: '2026-11-24',
+    },
+  ],
+}
+
+function mockAll(overrides: { detail?: unknown; summary?: unknown } = {}) {
+  vi.mocked(api.portfolios).mockResolvedValue({
+    items: [overrides.summary ?? summary],
+  } as never)
+  vi.mocked(api.portfolio).mockResolvedValue((overrides.detail ?? detail) as never)
+  vi.mocked(api.portfolioSeries).mockResolvedValue({
+    portfolio_id: 1,
+    points: [
+      { date: '2026-11-24', value: 100, daily_return: 0 },
+      { date: '2026-11-27', value: 101.2, daily_return: 0.012 },
+    ],
+  } as never)
+  vi.mocked(api.portfolioReportLatest).mockResolvedValue(null as never)
+  vi.mocked(api.updatePortfolio).mockResolvedValue(detail as never)
+  vi.mocked(api.instrumentSeries).mockResolvedValue({
+    points: [
+      { date: '2026-11-24', value: 1500 },
+      { date: '2026-11-27', value: 1510 },
+    ],
+  } as never)
+  vi.mocked(api.addTrade).mockResolvedValue(detail.trades[0] as never)
+}
+
+function renderPage() {
+  return render(
+    <MemoryRouter>
+      <PortfoliosPage />
+    </MemoryRouter>
+  )
+}
+
+describe('PortfoliosPage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('shows return and streak in the portfolio rail', async () => {
+    mockAll()
+    renderPage()
+    const rail = await screen.findByTestId('portfolio-rail-item')
+    expect(rail.textContent).toContain('15.80')
+    expect(rail.textContent).toContain('4')
+  })
+
+  it('renders the position table with quantity and pnl', async () => {
+    mockAll()
+    renderPage()
+    const row = await screen.findByTestId('position-row')
+    expect(row.textContent).toContain('Moutai')
+    expect(row.textContent).toContain('3,020')
+  })
+
+  it('previews converted quantity in amount mode', async () => {
+    mockAll()
+    renderPage()
+    fireEvent.click(await screen.findByTestId('open-trade'))
+
+    const amountInput = await screen.findByTestId('trade-amount')
+    fireEvent.change(amountInput, { target: { value: '3020' } })
+
+    await waitFor(() => {
+      expect(screen.getByTestId('trade-quantity-preview').textContent).toContain('2.00')
+    })
+  })
+
+  it('warns when the portfolio is over-invested', async () => {
+    mockAll({ detail: { ...detail, cash: -500, cash_overdrawn: true } })
+    renderPage()
+    expect(await screen.findByTestId('cash-warning')).toBeInTheDocument()
+  })
+
+  it('subscribes to the daily report', async () => {
+    mockAll()
+    renderPage()
+    const toggle = await screen.findByTestId('subscribe-toggle')
+    fireEvent.click(toggle)
+
+    await waitFor(() => {
+      expect(api.updatePortfolio).toHaveBeenCalledWith(1, { report_subscribed: true })
+    })
+  })
+})
