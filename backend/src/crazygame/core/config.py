@@ -61,8 +61,8 @@ class AppConfig(BaseModel):
         default_factory=lambda: os.getenv("NEWS_PROVIDER", "eastmoney")
     )
     news_api_key: str = Field(default_factory=lambda: os.getenv("NEWS_API_KEY", ""))
-    daily_review_hour: int = 15
-    daily_review_minute: int = 20
+    portfolio_report_hour: int = 16
+    portfolio_report_minute: int = 30
     enable_scheduler: bool = True
 
     def resolved_database_url(self) -> str:
