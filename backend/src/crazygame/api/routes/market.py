@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Upl
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from src.crazygame import __version__
+from src.crazygame import __build_date__, __version__
 from src.crazygame.api.dependencies import get_session
 from src.crazygame.api.serializers import normalize_member_points, watchlist_dict
 from src.crazygame.domain.instruments import canonical_instrument_fields
@@ -63,8 +63,8 @@ def health():
 
 @public_router.get("/version")
 def version():
-    """返回后端当前版本号。"""
-    return {"version": __version__}
+    """返回后端当前版本号与构建日期。"""
+    return {"version": __version__, "build_date": __build_date__}
 
 
 @router.get("/instruments/search")
