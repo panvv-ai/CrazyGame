@@ -1,0 +1,201 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { api } from '../api'
+import '../i18n'
+import { AlertsPage } from './Alerts'
+
+vi.mock('../api', () => ({
+  api: {
+    alerts: vi.fn(),
+    alertHits: vi.fn(),
+    portfolios: vi.fn(),
+    updatePortfolio: vi.fn(),
+    inbox: vi.fn(),
+    markRead: vi.fn(),
+    markAllRead: vi.fn(),
+    watchlistQuotes: vi.fn(),
+    createAlert: vi.fn(),
+    setAlertEnabled: vi.fn(),
+    removeAlert: vi.fn(),
+  },
+}))
+
+const rules = {
+  items: [
+    {
+      id: 1,
+      instrument_id: 11,
+      instrument_name: 'Moutai',
+      symbol: '600519',
+      name: 'Price alert',
+      metric: 'price',
+      direction: 'above',
+      threshold: 1500,
+      channel_ids: [],
+      enabled: true,
+      once_per_day: true,
+      market_hours_only: true,
+      cooldown_minutes: 30,
+    },
+  ],
+}
+
+const portfolio = {
+  id: 1,
+  name: 'Steady core',
+  description: '',
+  scope: 'cn',
+  currency: 'CNY',
+  capital: 20000,
+  report_subscribed: false,
+  created_at: '2026-03-12T00:00:00',
+  market_value: 3020,
+  total_value: 20020,
+  cash: 17000,
+  cash_overdrawn: false,
+  position_ratio: 0.15,
+  day_change: 20,
+  day_change_pct: 0.67,
+  total_pnl: 20,
+  total_pnl_pct: 15.8,
+  realized_pnl: 0,
+  invested: 3000,
+  streak: 4,
+  position_count: 1,
+}
+
+const inbox = {
+  items: [
+    {
+      id: 1,
+      kind: 'report',
+      title: 'Steady core · report',
+      summary: '+0.42%',
+      body: '',
+      ref_kind: 'portfolio',
+      ref_id: 1,
+      read_at: null,
+      created_at: '2026-11-27T16:30:00',
+    },
+    {
+      id: 2,
+      kind: 'alert',
+      title: 'Moutai alert',
+      summary: 'crossed 1500',
+      body: '',
+      ref_kind: 'instrument',
+      ref_id: 11,
+      read_at: '2026-11-26T16:30:00',
+      created_at: '2026-11-26T16:30:00',
+    },
+  ],
+  unread_count: 1,
+}
+
+function mockAll(overrides: { inbox?: unknown; portfolio?: unknown } = {}) {
+  vi.mocked(api.alerts).mockResolvedValue(rules as never)
+  vi.mocked(api.alertHits).mockResolvedValue({ items: [] } as never)
+  vi.mocked(api.portfolios).mockResolvedValue({
+    items: [overrides.portfolio ?? portfolio],
+  } as never)
+  vi.mocked(api.updatePortfolio).mockResolvedValue({} as never)
+  vi.mocked(api.inbox).mockResolvedValue((overrides.inbox ?? inbox) as never)
+  vi.mocked(api.markRead).mockResolvedValue({ ok: true } as never)
+  vi.mocked(api.markAllRead).mockResolvedValue({ ok: true, updated: 1 } as never)
+  vi.mocked(api.watchlistQuotes).mockResolvedValue({
+    items: [
+      {
+        id: 1,
+        instrument_id: 11,
+        kind: 'stock',
+        sort_order: 0,
+        symbol: '600519',
+        name: 'Moutai',
+        market: 'CN',
+        asset_type: 'stock',
+        currency: 'CNY',
+        quote_mode: 'realtime',
+        quote: null,
+      },
+    ],
+  } as never)
+  vi.mocked(api.createAlert).mockResolvedValue({} as never)
+  vi.mocked(api.setAlertEnabled).mockResolvedValue({} as never)
+  vi.mocked(api.removeAlert).mockResolvedValue({ ok: true } as never)
+}
+
+function renderPage() {
+  return render(
+    <MemoryRouter>
+      <AlertsPage />
+    </MemoryRouter>
+  )
+}
+
+describe('AlertsPage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('renders price rules', async () => {
+    mockAll()
+    renderPage()
+    const rule = await screen.findByTestId('alert-rule')
+    expect(rule.textContent).toContain('Moutai')
+    expect(rule.textContent).toContain('1500')
+  })
+
+  it('subscribes a portfolio to the daily report', async () => {
+    mockAll()
+    renderPage()
+    const toggle = await screen.findByTestId('report-toggle')
+    fireEvent.click(toggle)
+
+    await waitFor(() => {
+      expect(api.updatePortfolio).toHaveBeenCalledWith(1, { report_subscribed: true })
+    })
+  })
+
+  it('marks unread messages', async () => {
+    mockAll()
+    renderPage()
+    const rows = await screen.findAllByTestId('inbox-row')
+    const unread = rows.filter((row) => row.dataset.unread === 'true')
+    expect(unread).toHaveLength(1)
+  })
+
+  it('clears the unread counter when everything is read', async () => {
+    mockAll()
+    renderPage()
+    expect(await screen.findByTestId('inbox-unread-count')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('mark-all-read'))
+
+    await waitFor(() => {
+      expect(api.markAllRead).toHaveBeenCalled()
+      expect(screen.queryByTestId('inbox-unread-count')).toBeNull()
+    })
+  })
+
+  it('creates a price alert from the form', async () => {
+    mockAll()
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('new-alert'))
+    fireEvent.change(screen.getByTestId('alert-instrument'), {
+      target: { value: '11' },
+    })
+    fireEvent.change(screen.getByTestId('alert-threshold'), {
+      target: { value: '1600' },
+    })
+    fireEvent.click(screen.getByTestId('alert-save'))
+
+    await waitFor(() => {
+      expect(api.createAlert).toHaveBeenCalledWith(
+        expect.objectContaining({ instrument_id: 11, threshold: 1600 })
+      )
+    })
+  })
+})
