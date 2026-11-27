@@ -39,6 +39,7 @@ export interface WatchlistItem extends Instrument {
   instrument_id: number
   kind: WatchlistKind
   sort_order: number
+  created_at?: string
   quote?: Quote | null
 }
 
@@ -304,5 +305,150 @@ export interface AISseEvent {
   status?: string
   content_markdown?: string
   [key: string]: unknown
+}
+
+export type PortfolioScope = 'cn' | 'hk' | 'us' | 'fund_open_end'
+
+export interface PortfolioSummary {
+  id: number
+  name: string
+  description: string
+  scope: PortfolioScope
+  currency: string
+  capital: number | null
+  report_subscribed: boolean
+  created_at: string
+  market_value: number
+  total_value: number
+  cash: number
+  cash_overdrawn: boolean
+  position_ratio: number | null
+  day_change: number
+  day_change_pct: number | null
+  total_pnl: number
+  total_pnl_pct: number | null
+  realized_pnl: number
+  invested: number
+  streak: number
+  position_count: number
+}
+
+export interface PortfolioTrade {
+  id: number
+  instrument_id: number
+  name: string
+  symbol: string
+  side: 'buy' | 'sell'
+  trade_date: string
+  input_mode: 'amount' | 'shares'
+  quantity: number
+  amount: number | null
+  price: number
+  note: string
+  priced_at: string
+}
+
+export interface PortfolioPosition {
+  instrument_id: number
+  symbol: string
+  name: string
+  market: Market
+  asset_type: AssetType
+  quantity: number
+  average_cost: number
+  current_price: number | null
+  market_value: number | null
+  unrealized_pnl: number | null
+  weight: number | null
+  quote: Quote | null
+}
+
+export interface PortfolioDetail extends PortfolioSummary {
+  positions: PortfolioPosition[]
+  trades: PortfolioTrade[]
+}
+
+export interface PortfolioReport {
+  id: number
+  portfolio_id: number
+  trade_date: string
+  status: string
+  content_markdown: string
+  model_label: string
+  error: string
+  generated_at: string
+  payload: {
+    market_value: number
+    total_value: number
+    day_pnl: number
+    day_pnl_pct: number | null
+    total_pnl_pct: number | null
+    position_ratio: number | null
+    streak: number
+    ranking_position: number | null
+    ranking_total: number
+    fund_freshness: 'estimated' | 'official_nav' | 'mixed'
+    members: Array<{
+      instrument_id: number
+      name: string
+      symbol: string
+      weight: number | null
+      change_pct: number | null
+    }>
+  }
+}
+
+export interface InboxMessage {
+  id: number
+  kind: 'report' | 'alert' | 'system'
+  title: string
+  summary: string
+  body: string
+  ref_kind: string
+  ref_id: number | null
+  read_at: string | null
+  created_at: string
+}
+
+export interface OverviewAggregate {
+  total_value: number
+  market_value: number
+  day_pnl: number
+  day_pnl_pct: number | null
+  total_pnl: number
+  total_pnl_pct: number | null
+  invested: number
+  cash: number
+  position_ratio: number | null
+  currency: string
+}
+
+export interface RankingItem {
+  id: number
+  name: string
+  scope: PortfolioScope
+  total_pnl_pct: number | null
+  day_change_pct: number | null
+  streak: number
+}
+
+export interface WatchlistMover {
+  instrument_id: number
+  symbol: string
+  name: string
+  market: Market
+  asset_type: AssetType
+  current_price: number | null
+  change_pct: number | null
+  quote: Quote
+}
+
+export interface OverviewInsight {
+  portfolio_id: number
+  portfolio_name: string
+  trade_date: string
+  generated_at: string
+  content_markdown: string
+  model_label: string
 }
 

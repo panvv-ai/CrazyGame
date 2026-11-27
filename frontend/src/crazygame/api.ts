@@ -8,11 +8,20 @@ import type {
   GroupMemberPoint,
   GroupPoint,
   Holding,
+  InboxMessage,
   Instrument,
   NotifyChannel,
+  OverviewAggregate,
+  OverviewInsight,
+  PortfolioDetail,
+  PortfolioReport,
   PortfolioSeries,
+  PortfolioSummary,
+  PortfolioTrade,
+  RankingItem,
   WatchlistItem,
   WatchlistKind,
+  WatchlistMover,
 } from './types'
 import { mobileApiRequest } from './mobileApi'
 import { isNativeCrazyGame } from './native'
@@ -52,6 +61,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       // Keep the status text.
     }
     throw new Error(detail)
+  }
+  if (response.status === 204) {
+    return null as T
   }
   return response.json() as Promise<T>
 }
@@ -186,6 +198,81 @@ export const api = {
 
   dailyReviews: () => request<{ items: DailyReview[] }>('/reviews/daily'),
   runDailyReview: () => request<{ status: string; id?: number }>('/reviews/daily/run', { method: 'POST' }),
+
+  portfolios: () => request<{ items: PortfolioSummary[] }>('/portfolios'),
+  portfolio: (id: number) => request<PortfolioDetail>(`/portfolios/${id}`),
+  portfolioSeries: (id: number, days = 365) =>
+    request<{
+      portfolio_id: number
+      points: Array<{ date: string; value: number; daily_return: number }>
+    }>(`/portfolios/${id}/series?days=${days}`),
+  createPortfolio: (payload: {
+    name: string
+    description?: string
+    capital?: number | null
+    instrument_ids?: number[]
+  }) =>
+    request<PortfolioDetail>('/portfolios', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updatePortfolio: (
+    id: number,
+    payload: {
+      name?: string
+      description?: string
+      capital?: number | null
+      report_subscribed?: boolean
+    }
+  ) =>
+    request<PortfolioDetail>(`/portfolios/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  removePortfolio: (id: number) =>
+    request<{ ok: boolean }>(`/portfolios/${id}`, { method: 'DELETE' }),
+  addTrade: (
+    id: number,
+    payload: {
+      instrument_id: number
+      side: 'buy' | 'sell'
+      trade_date: string
+      input_mode: 'amount' | 'shares'
+      amount?: number | null
+      quantity?: number | null
+      note?: string
+    }
+  ) =>
+    request<PortfolioTrade>(`/portfolios/${id}/trades`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  removeTrade: (id: number, tradeId: number) =>
+    request<{ ok: boolean }>(`/portfolios/${id}/trades/${tradeId}`, {
+      method: 'DELETE',
+    }),
+  portfolioReportLatest: (id: number) =>
+    request<PortfolioReport | null>(`/portfolios/${id}/report/latest`),
+  portfolioReport: (id: number, tradeDate: string) =>
+    request<PortfolioReport>(`/portfolios/${id}/report/${tradeDate}`),
+
+  overviewAggregate: () => request<OverviewAggregate>('/overview/aggregate'),
+  overviewRanking: (sort: 'return' | 'day' = 'return') =>
+    request<{ items: RankingItem[] }>(`/overview/ranking?sort=${sort}`),
+  overviewInsight: () => request<OverviewInsight | null>('/overview/insight'),
+  watchlistMovers: (limit = 4) =>
+    request<{ items: WatchlistMover[] }>(`/watchlist/movers?limit=${limit}`),
+
+  inbox: (unreadOnly = false) =>
+    request<{ items: InboxMessage[]; unread_count: number }>(
+      `/inbox${unreadOnly ? '?unread=1' : ''}`
+    ),
+  markRead: (id: number) =>
+    request<{ ok: boolean }>(`/inbox/${id}/read`, { method: 'POST' }),
+  markAllRead: () =>
+    request<{ ok: boolean; updated: number }>('/inbox/read-all', {
+      method: 'POST',
+    }),
 
   exportTransfer: async (payload: {
     modules: TransferModule[]

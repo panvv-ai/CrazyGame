@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { createTransferBundle, mergeTransferBundle } from './transfer'
+import { createTransferBundle, mergeTransferBundle, transferModules } from './transfer'
 
 const state = {
   version: 1,
@@ -9,8 +9,30 @@ const state = {
     { id: 2, symbol: '000001', name: 'B', market: 'CN', asset_type: 'stock' },
   ],
   watchlist: [{ id: 1, instrument_id: 1, kind: 'stock', sort_order: 0 }],
-  groups: [{ id: 1, name: 'Core', member_ids: [{ instrument_id: 1, weight: 1 }] }],
-  holdings: [{ id: 1, instrument_id: 2, quantity: 2, average_cost: 3 }],
+  portfolios: [
+    {
+      id: 1,
+      name: 'Core',
+      description: '',
+      scope: 'cn',
+      currency: 'CNY',
+      capital: 20000,
+      report_subscribed: true,
+      sort_order: 0,
+      trades: [
+        {
+          instrument_id: 1,
+          side: 'buy',
+          trade_date: '2026-11-24',
+          input_mode: 'shares',
+          amount: 2,
+          quantity: 2,
+          price: 1,
+          note: '',
+        },
+      ],
+    },
+  ],
   alerts: [{ id: 1, instrument_id: 1, channel_ids: [1], name: 'Price' }],
   alert_hits: [],
   channels: [{ id: 1, name: 'Local', type: 'local', config: {}, enabled: true }],
@@ -30,6 +52,10 @@ const state = {
 }
 
 describe('transfer bundles', () => {
+  it('exposes the portfolio transfer modules', () => {
+    expect(transferModules).toEqual(['watchlist', 'portfolios', 'alerts', 'llm'])
+  })
+
   it('exports only selected modules and strips credentials when disabled', () => {
     const bundle = JSON.parse(
       createTransferBundle(JSON.stringify(state), ['watchlist', 'llm'], false)
@@ -37,26 +63,31 @@ describe('transfer bundles', () => {
 
     expect(bundle.modules).toEqual(['watchlist', 'llm'])
     expect(bundle.data.watchlist).toHaveLength(1)
-    expect(bundle.data.holdings).toEqual([])
+    expect(bundle.data.portfolios).toEqual([])
     expect(bundle.data.settings.ai.api_key).toBe('')
     expect(bundle.data.settings.news.api_key).toBe('')
   })
 
-  it('merges imported holdings without duplicating an existing instrument', () => {
+  it('merges imported portfolios without duplicating an existing instrument', () => {
     const imported = JSON.parse(
-      createTransferBundle(JSON.stringify(state), ['holdings'], false)
+      createTransferBundle(JSON.stringify(state), ['portfolios'], false)
     )
     const current = {
       ...state,
-      holdings: [],
+      portfolios: [],
       instruments: [state.instruments[1]],
     }
 
     const merged = JSON.parse(
-      mergeTransferBundle(JSON.stringify(current), imported, ['holdings'])
+      mergeTransferBundle(JSON.stringify(current), imported, ['portfolios'])
     )
-    expect(merged.holdings).toHaveLength(1)
-    expect(merged.holdings[0].instrument_id).toBe(2)
+    expect(merged.portfolios).toHaveLength(1)
+    const tradeInstrumentId = merged.portfolios[0].trades[0].instrument_id
+    const linked = merged.instruments.find(
+      (item: { id: number }) => item.id === tradeInstrumentId
+    )
+    expect(linked?.symbol).toBe('600000')
+    expect(merged.instruments).toHaveLength(2)
   })
 
   it('keeps the Android local notification channel when importing alerts', () => {

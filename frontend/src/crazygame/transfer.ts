@@ -1,14 +1,12 @@
 export type TransferModule =
   | 'watchlist'
-  | 'groups'
-  | 'holdings'
+  | 'portfolios'
   | 'alerts'
   | 'llm'
 
 export const transferModules: TransferModule[] = [
   'watchlist',
-  'groups',
-  'holdings',
+  'portfolios',
   'alerts',
   'llm',
 ]
@@ -36,7 +34,7 @@ export function createTransferBundle(
   const data: Record<string, unknown> = {
     instruments: clone(state.instruments ?? []),
   }
-  for (const module of ['watchlist', 'groups', 'holdings', 'alerts'] as const) {
+  for (const module of ['watchlist', 'portfolios', 'alerts'] as const) {
     data[module] = modules.has(module) ? clone(state[module] ?? []) : []
   }
   if (modules.has('alerts')) {
@@ -150,47 +148,28 @@ export function mergeTransferBundle(
     current.watchlist = rows
   }
 
-  if (selected.has('holdings')) {
-    const rows = (current.holdings ?? []) as Array<Record<string, unknown>>
-    for (const imported of (bundle.data.holdings ?? []) as Array<Record<string, unknown>>) {
-      const instrumentId = idMap.get(Number(imported.instrument_id))
-      if (!instrumentId) continue
-      const existing = rows.find((row) => row.instrument_id === instrumentId)
-      if (existing) Object.assign(existing, imported, { instrument_id: instrumentId })
-      else {
-        rows.push({
-          ...imported,
-          id: availableId(rows, imported.id),
-          instrument_id: instrumentId,
-        })
-      }
-    }
-    current.holdings = rows
-  }
-
-  if (selected.has('groups')) {
-    const rows = (current.groups ?? []) as Array<Record<string, unknown>>
-    for (const imported of (bundle.data.groups ?? []) as Array<Record<string, unknown>>) {
-      const members = ((imported.member_ids ?? []) as Array<Record<string, unknown>>)
-        .map((member) => ({
-          ...member,
-          instrument_id: idMap.get(Number(member.instrument_id)),
+  if (selected.has('portfolios')) {
+    const rows = (current.portfolios ?? []) as Array<Record<string, unknown>>
+    for (const imported of (bundle.data.portfolios ?? []) as Array<Record<string, unknown>>) {
+      const trades = ((imported.trades ?? []) as Array<Record<string, unknown>>)
+        .map((trade) => ({
+          ...trade,
+          instrument_id: idMap.get(Number(trade.instrument_id)),
         }))
-        .filter((member) => member.instrument_id)
-      const existing = rows.find(
-        (row) => row.name === imported.name && row.id === imported.id
-      )
+        .filter((trade) => trade.instrument_id)
+      if (!trades.length) continue
+      const existing = rows.find((row) => row.name === imported.name)
       if (existing) {
-        Object.assign(existing, imported, { member_ids: members })
+        Object.assign(existing, imported, { trades })
       } else {
         rows.push({
           ...imported,
           id: availableId(rows, imported.id),
-          member_ids: members,
+          trades,
         })
       }
     }
-    current.groups = rows
+    current.portfolios = rows
   }
 
   if (selected.has('alerts')) {
