@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import select
 
-from src.crazygame.domain.models import AIReport, AlertRule, Holding
+from src.crazygame.domain.models import AIReport, AlertRule
 from src.crazygame.services.ai_technical import build_technical_snapshot
 
 
@@ -54,9 +54,6 @@ class AIContextService:
         ]
 
         with self.session_factory() as db:
-            holding = db.scalar(
-                select(Holding).where(Holding.instrument_id == instrument.id)
-            )
             alerts = db.scalars(
                 select(AlertRule)
                 .where(AlertRule.instrument_id == instrument.id)
@@ -80,17 +77,6 @@ class AIContextService:
                 latest_report_payload = None
 
         holding_payload = None
-        if holding is not None:
-            current = quote.current_price if quote else None
-            market_value = current * holding.quantity if current is not None else None
-            cost = holding.average_cost * holding.quantity
-            holding_payload = {
-                "quantity": holding.quantity,
-                "average_cost": holding.average_cost,
-                "market_value": market_value,
-                "unrealized_pnl": market_value - cost if market_value is not None else None,
-                "note": holding.note,
-            }
 
         intel = {
             "items": [],

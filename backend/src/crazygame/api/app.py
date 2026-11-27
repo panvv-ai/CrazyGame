@@ -12,9 +12,7 @@ from src.crazygame.api.routes.ai import router as ai_router
 from src.crazygame.api.routes.channels import router as channels_router
 from src.crazygame.api.routes.market import public_router, router
 from src.crazygame.api.routes.overview import router as overview_router
-from src.crazygame.api.routes.portfolio import router as portfolio_router
 from src.crazygame.api.routes.portfolios import router as portfolios_router
-from src.crazygame.api.routes.reviews import router as reviews_router
 from src.crazygame.api.routes.settings import router as settings_router
 from src.crazygame.api.routes.transfer import router as transfer_router
 from src.crazygame.core.config import AppConfig
@@ -93,10 +91,8 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     app.include_router(overview_router, prefix="/api")
     app.include_router(settings_router, prefix="/api/settings")
     app.include_router(channels_router, prefix="/api/channels")
-    app.include_router(portfolio_router, prefix="/api/holdings")
     app.include_router(portfolios_router, prefix="/api/portfolios")
     app.include_router(alerts_router, prefix="/api/alerts")
-    app.include_router(reviews_router, prefix="/api/reviews/daily")
     app.include_router(ai_router, prefix="/api/ai")
     app.include_router(transfer_router, prefix="/api/transfer")
 

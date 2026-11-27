@@ -13,20 +13,18 @@ from fastapi.responses import Response
 from sqlalchemy import select
 
 from src.crazygame.api.dependencies import get_session
-from src.crazygame.domain.groups import shared_group_scope
 from src.crazygame.domain.models import (
     AlertRule,
     AppSetting,
-    AssetGroup,
-    GroupMember,
-    Holding,
     Instrument,
     NotifyChannel,
+    Portfolio,
+    PortfolioTrade,
     WatchlistItem,
 )
 
 router = APIRouter()
-SUPPORTED_MODULES = {"watchlist", "groups", "holdings", "alerts", "llm"}
+SUPPORTED_MODULES = {"watchlist", "portfolios", "alerts", "llm"}
 
 
 def _json_row(db, key: str) -> dict:
@@ -121,8 +119,7 @@ def _build_bundle(
     selected = set(modules)
     instruments = db.scalars(select(Instrument).order_by(Instrument.id)).all()
     watchlist = db.scalars(select(WatchlistItem).order_by(WatchlistItem.id)).all()
-    groups = db.scalars(select(AssetGroup).order_by(AssetGroup.id)).all()
-    holdings = db.scalars(select(Holding).order_by(Holding.id)).all()
+    portfolios = db.scalars(select(Portfolio).order_by(Portfolio.id)).all()
     alerts = db.scalars(select(AlertRule).order_by(AlertRule.id)).all()
     channels = db.scalars(select(NotifyChannel).order_by(NotifyChannel.id)).all()
     data: dict = {"instruments": [_instrument_dict(item) for item in instruments]}
@@ -139,39 +136,34 @@ def _build_bundle(
         if "watchlist" in selected
         else []
     )
-    data["groups"] = (
+    data["portfolios"] = (
         [
             {
                 "id": item.id,
                 "name": item.name,
                 "description": item.description,
+                "scope": item.scope,
+                "currency": item.currency,
+                "capital": item.capital,
+                "report_subscribed": item.report_subscribed,
                 "sort_order": item.sort_order,
-                "member_ids": [
+                "trades": [
                     {
-                        "instrument_id": member.instrument_id,
-                        "weight": member.weight,
+                        "instrument_id": trade.instrument_id,
+                        "side": trade.side,
+                        "trade_date": trade.trade_date,
+                        "input_mode": trade.input_mode,
+                        "amount": trade.amount,
+                        "quantity": trade.quantity,
+                        "price": trade.price,
+                        "note": trade.note,
                     }
-                    for member in item.members
+                    for trade in item.trades
                 ],
             }
-            for item in groups
+            for item in portfolios
         ]
-        if "groups" in selected
-        else []
-    )
-    data["holdings"] = (
-        [
-            {
-                "id": item.id,
-                "instrument_id": item.instrument_id,
-                "quantity": item.quantity,
-                "average_cost": item.average_cost,
-                "note": item.note,
-                "updated_at": item.updated_at.isoformat(),
-            }
-            for item in holdings
-        ]
-        if "holdings" in selected
+        if "portfolios" in selected
         else []
     )
     data["alerts"] = (
@@ -338,68 +330,41 @@ async def import_transfer(
             else:
                 item.sort_order = int(row.get("sort_order") or item.sort_order)
 
-    if "holdings" in selected_set:
-        for row in data.get("holdings", []):
-            instrument_id = id_map.get(int(row["instrument_id"]))
-            if not instrument_id:
+    if "portfolios" in selected_set:
+        for row in data.get("portfolios", []):
+            mapped: list[tuple[int, dict]] = []
+            for trade in row.get("trades", []):
+                instrument_id = id_map.get(int(trade["instrument_id"]))
+                if not instrument_id:
+                    continue
+                mapped.append((instrument_id, trade))
+            if not mapped:
                 continue
-            holding = db.scalar(
-                select(Holding).where(Holding.instrument_id == instrument_id)
-            )
-            if holding is None:
-                holding = Holding(
-                    instrument_id=instrument_id,
-                    quantity=float(row["quantity"]),
-                    average_cost=float(row["average_cost"]),
-                    note=str(row.get("note") or ""),
-                )
-                db.add(holding)
-            else:
-                holding.quantity = float(row["quantity"])
-                holding.average_cost = float(row["average_cost"])
-                holding.note = str(row.get("note") or "")
-
-    if "groups" in selected_set:
-        for row in data.get("groups", []):
-            member_ids = [
-                (id_map.get(int(item["instrument_id"])), float(item["weight"]))
-                for item in row.get("member_ids", [])
-            ]
-            members = [
-                (instrument_id, weight)
-                for instrument_id, weight in member_ids
-                if instrument_id
-            ]
-            if not members:
+            if db.scalar(select(Portfolio).where(Portfolio.name == str(row["name"]))):
                 continue
-            instruments = [
-                db.get(Instrument, instrument_id)
-                for instrument_id, _weight in members
-            ]
-            try:
-                shared_group_scope(
-                    [item for item in instruments if item is not None]
-                )
-            except ValueError as exc:
-                raise HTTPException(422, "group_scope_mismatch") from exc
-            group = db.scalar(
-                select(AssetGroup).where(AssetGroup.name == str(row["name"]))
+            portfolio = Portfolio(
+                name=str(row["name"]),
+                description=str(row.get("description") or ""),
+                scope=str(row.get("scope") or "cn"),
+                currency=str(row.get("currency") or "CNY"),
+                capital=row.get("capital"),
+                report_subscribed=bool(row.get("report_subscribed")),
+                sort_order=int(row.get("sort_order") or 0),
             )
-            if group is None:
-                group = AssetGroup(
-                    name=str(row["name"]),
-                    description=str(row.get("description") or ""),
-                    sort_order=int(row.get("sort_order") or 0),
-                )
-                db.add(group)
-                db.flush()
-            group.members.clear()
+            db.add(portfolio)
             db.flush()
-            for instrument_id, weight in members:
-                group.members.append(
-                    GroupMember(
+            for instrument_id, trade in mapped:
+                db.add(
+                    PortfolioTrade(
+                        portfolio_id=portfolio.id,
                         instrument_id=instrument_id,
-                        weight=weight,
+                        side=str(trade["side"]),
+                        trade_date=str(trade["trade_date"]),
+                        input_mode=str(trade.get("input_mode") or "shares"),
+                        amount=trade.get("amount"),
+                        quantity=float(trade["quantity"]),
+                        price=float(trade["price"]),
+                        note=str(trade.get("note") or ""),
                     )
                 )
 

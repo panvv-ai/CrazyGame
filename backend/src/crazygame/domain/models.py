@@ -61,56 +61,6 @@ class WatchlistItem(Base):
     instrument: Mapped[Instrument] = relationship(lazy="joined")
 
 
-class AssetGroup(Base):
-    """用户创建的加权组合；成员权重保存在 GroupMember 中。"""
-    __tablename__ = "asset_groups"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    name: Mapped[str] = mapped_column(String(120), nullable=False)
-    description: Mapped[str] = mapped_column(String(500), default="")
-    sort_order: Mapped[int] = mapped_column(Integer, default=0)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now)
-    members: Mapped[list[GroupMember]] = relationship(
-        back_populates="group", cascade="all, delete-orphan", lazy="selectin"
-    )
-
-
-class GroupMember(Base):
-    """组合成员关系，记录标的及用户输入的相对权重。"""
-    __tablename__ = "group_members"
-    __table_args__ = (
-        UniqueConstraint("group_id", "instrument_id", name="uq_group_instrument"),
-    )
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    group_id: Mapped[int] = mapped_column(
-        ForeignKey("asset_groups.id", ondelete="CASCADE"), nullable=False
-    )
-    instrument_id: Mapped[int] = mapped_column(
-        ForeignKey("instruments.id", ondelete="CASCADE"), nullable=False
-    )
-    weight: Mapped[float] = mapped_column(Float, nullable=False)
-    group: Mapped[AssetGroup] = relationship(back_populates="members")
-    instrument: Mapped[Instrument] = relationship(lazy="joined")
-
-
-class Holding(Base):
-    """单账户轻量持仓，只保存数量、平均成本与备注。"""
-    __tablename__ = "holdings"
-    __table_args__ = (UniqueConstraint("instrument_id", name="uq_holding_instrument"),)
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    instrument_id: Mapped[int] = mapped_column(
-        ForeignKey("instruments.id", ondelete="CASCADE"), nullable=False
-    )
-    quantity: Mapped[float] = mapped_column(Float, nullable=False)
-    average_cost: Mapped[float] = mapped_column(Float, nullable=False)
-    note: Mapped[str] = mapped_column(String(500), default="")
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now)
-    instrument: Mapped[Instrument] = relationship(lazy="joined")
-
-
 class NotifyChannel(Base):
     """飞书或短信通知渠道，敏感配置以加密文本保存。"""
     __tablename__ = "notify_channels"

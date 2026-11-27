@@ -39,14 +39,3 @@ class WatchlistOrder(BaseModel):
             raise ValueError("watchlist item ids must be unique")
         return self
 
-
-class GroupMemberPayload(BaseModel):
-    instrument_id: int
-    weight: float = Field(gt=0)
-
-
-class GroupCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
-    description: str = ""
-    members: list[GroupMemberPayload] = Field(min_length=1)
-

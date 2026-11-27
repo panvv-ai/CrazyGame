@@ -7,7 +7,12 @@ from fastapi.testclient import TestClient
 
 from src.crazygame.api.app import create_app
 from src.crazygame.core.config import AppConfig
-from src.crazygame.domain.models import Holding, Instrument, WatchlistItem
+from src.crazygame.domain.models import (
+    Instrument,
+    Portfolio,
+    PortfolioTrade,
+    WatchlistItem,
+)
 
 
 def make_client(tmp_path: Path) -> TestClient:
@@ -37,11 +42,25 @@ def seed_items(client: TestClient) -> None:
         db.add(instrument)
         db.flush()
         db.add(WatchlistItem(instrument_id=instrument.id, kind="stock", sort_order=0))
+        portfolio = Portfolio(
+            name="稳健底仓",
+            description="",
+            scope="cn",
+            currency="CNY",
+            capital=20000.0,
+        )
+        db.add(portfolio)
+        db.flush()
         db.add(
-            Holding(
+            PortfolioTrade(
+                portfolio_id=portfolio.id,
                 instrument_id=instrument.id,
-                quantity=2,
-                average_cost=1400,
+                side="buy",
+                trade_date="2026-11-24",
+                input_mode="shares",
+                amount=2800.0,
+                quantity=2.0,
+                price=1400.0,
                 note="",
             )
         )
@@ -55,7 +74,7 @@ def test_export_selected_modules_without_credentials(tmp_path: Path):
         response = client.post(
             "/api/transfer/export",
             json={
-                "modules": ["watchlist", "holdings"],
+                "modules": ["watchlist", "portfolios"],
                 "include_credentials": False,
                 "password": "transfer-password",
             },
@@ -70,7 +89,7 @@ def test_export_selected_modules_without_credentials(tmp_path: Path):
         client.__exit__(None, None, None)
 
 
-def test_import_merges_watchlist_and_holdings(tmp_path: Path):
+def test_import_merges_watchlist_and_portfolios(tmp_path: Path):
     (tmp_path / "source").mkdir(exist_ok=True)
     (tmp_path / "target").mkdir(exist_ok=True)
     source = make_client(tmp_path / "source")
@@ -80,7 +99,7 @@ def test_import_merges_watchlist_and_holdings(tmp_path: Path):
         exported = source.post(
             "/api/transfer/export",
             json={
-                "modules": ["watchlist", "holdings"],
+                "modules": ["watchlist", "portfolios"],
                 "include_credentials": False,
                 "password": "transfer-password",
             },
@@ -89,7 +108,7 @@ def test_import_merges_watchlist_and_holdings(tmp_path: Path):
             "/api/transfer/import",
             data={
                 "password": "transfer-password",
-                "modules": json.dumps(["watchlist", "holdings"]),
+                "modules": json.dumps(["watchlist", "portfolios"]),
             },
             files={
                 "file": (
@@ -103,7 +122,7 @@ def test_import_merges_watchlist_and_holdings(tmp_path: Path):
         assert imported.status_code == 200
         assert imported.json()["ok"] is True
         assert len(target.get("/api/watchlist").json()["items"]) == 1
-        assert len(target.get("/api/holdings").json()["items"]) == 1
+        assert len(target.get("/api/portfolios").json()["items"]) == 1
     finally:
         source.__exit__(None, None, None)
         target.__exit__(None, None, None)

@@ -1,32 +1,15 @@
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
-
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src.crazygame import __version__
 from src.crazygame.api.dependencies import get_session
-from src.crazygame.api.serializers import (
-    group_dict,
-    normalize_member_points,
-    watchlist_dict,
-)
-from src.crazygame.domain.groups import (
-    GroupSeriesMember,
-    calculate_weighted_change,
-    rebalanced_group_series,
-    shared_group_scope,
-)
+from src.crazygame.api.serializers import normalize_member_points, watchlist_dict
 from src.crazygame.domain.instruments import canonical_instrument_fields
-from src.crazygame.domain.models import (
-    AssetGroup,
-    GroupMember,
-    Instrument,
-    WatchlistItem,
-)
-from src.crazygame.domain.schemas import GroupCreate, WatchlistCreate, WatchlistOrder
+from src.crazygame.domain.models import Instrument, WatchlistItem
+from src.crazygame.domain.schemas import WatchlistCreate, WatchlistOrder
 from src.crazygame.services.catalog import (
     InstrumentSearchUnavailable,
     search_instruments,
@@ -40,32 +23,6 @@ from src.crazygame.services.ai_image import (
 
 router = APIRouter()
 public_router = APIRouter()
-
-
-def _fetch_member_points(quote_service, members, *, days: int) -> dict[int, list]:
-    """并发获取组合成员的历史曲线，避免单个外部行情源拖慢整组请求。"""
-    if not members:
-        return {}
-    max_workers = min(8, len(members))
-    with ThreadPoolExecutor(
-        max_workers=max_workers,
-        thread_name_prefix="group-series",
-    ) as executor:
-        futures = {
-            executor.submit(
-                quote_service.fetch_daily_points,
-                member.instrument,
-                days=days,
-            ): member.instrument_id
-            for member in members
-        }
-        output: dict[int, list] = {}
-        for future, instrument_id in futures.items():
-            try:
-                output[instrument_id] = future.result()
-            except Exception:
-                output[instrument_id] = []
-        return output
 
 
 def _upsert_instrument(db: Session, payload: WatchlistCreate) -> Instrument:
@@ -300,152 +257,4 @@ def delete_watchlist(item_id: int, db: Session = Depends(get_session)):
     return {"ok": True}
 
 
-@router.get("/groups")
-def list_groups(db: Session = Depends(get_session)):
-    groups = db.scalars(select(AssetGroup).order_by(AssetGroup.sort_order)).all()
-    return {"items": [group_dict(group) for group in groups]}
-
-
-@router.get("/groups/{group_id}/summary")
-def group_summary(group_id: int, request: Request, db: Session = Depends(get_session)):
-    """计算组合当日加权涨跌和行情覆盖率。"""
-    group = db.get(AssetGroup, group_id)
-    if group is None:
-        raise HTTPException(404, "group not found")
-    quotes = request.app.state.quote_service.fetch_quotes(
-        [member.instrument for member in group.members]
-    )
-    change, coverage = calculate_weighted_change(
-        [
-            (
-                member.weight,
-                (
-                    quotes.get((member.instrument.symbol, member.instrument.market)).change_pct
-                    if quotes.get((member.instrument.symbol, member.instrument.market))
-                    else None
-                ),
-            )
-            for member in group.members
-        ]
-    )
-    return {
-        **group_dict(group),
-        "day_change_pct": change,
-        "coverage": coverage,
-    }
-
-
-@router.get("/groups/{group_id}/series")
-def group_series(
-    group_id: int,
-    request: Request,
-    days: int = Query(default=365, ge=7, le=3650),
-    db: Session = Depends(get_session),
-):
-    """并发获取成员历史数据并生成组合归一曲线。"""
-    group = db.get(AssetGroup, group_id)
-    if group is None:
-        raise HTTPException(404, "group not found")
-    member_points = _fetch_member_points(
-        request.app.state.quote_service,
-        group.members,
-        days=days,
-    )
-    members = [
-        GroupSeriesMember(
-            instrument_id=member.instrument_id,
-            weight=member.weight,
-            points=member_points[member.instrument_id],
-        )
-        for member in group.members
-    ]
-    points = rebalanced_group_series(members)
-    return {
-        "group_id": group.id,
-        "range_days": days,
-        "points": [
-            {
-                "date": point.date.isoformat(),
-                "value": round(point.value, 4),
-                "coverage": round(point.coverage, 4),
-            }
-            for point in points
-        ],
-        "members": [
-            {
-                "instrument_id": member.instrument_id,
-                "name": member.instrument.name,
-                "symbol": member.instrument.symbol,
-                "points": normalize_member_points(
-                    member_points[member.instrument_id]
-                ),
-            }
-            for member in group.members
-        ],
-    }
-
-
-@router.post("/groups", status_code=201)
-def create_group(payload: GroupCreate, db: Session = Depends(get_session)):
-    """创建分类组合；服务端校验全部成员属于同一市场或基金类型。"""
-    instrument_ids = [member.instrument_id for member in payload.members]
-    instruments = db.scalars(
-        select(Instrument).where(Instrument.id.in_(instrument_ids))
-    ).all()
-    found = {instrument.id for instrument in instruments}
-    missing = set(instrument_ids) - found
-    if missing:
-        raise HTTPException(404, f"instruments not found: {sorted(missing)}")
-    try:
-        shared_group_scope(instruments)
-    except ValueError as error:
-        raise HTTPException(422, str(error)) from error
-    group = AssetGroup(name=payload.name, description=payload.description)
-    group.members = [
-        GroupMember(instrument_id=member.instrument_id, weight=member.weight)
-        for member in payload.members
-    ]
-    db.add(group)
-    db.commit()
-    db.refresh(group)
-    return group_dict(group)
-
-
-@router.put("/groups/{group_id}")
-def update_group(group_id: int, payload: GroupCreate, db: Session = Depends(get_session)):
-    """更新组合元数据和成员，并再次执行同一分类约束。"""
-    group = db.get(AssetGroup, group_id)
-    if group is None:
-        raise HTTPException(404, "group not found")
-    instrument_ids = [member.instrument_id for member in payload.members]
-    instruments = db.scalars(
-        select(Instrument).where(Instrument.id.in_(instrument_ids))
-    ).all()
-    found = {instrument.id for instrument in instruments}
-    missing = set(instrument_ids) - found
-    if missing:
-        raise HTTPException(404, f"instruments not found: {sorted(missing)}")
-    try:
-        shared_group_scope(instruments)
-    except ValueError as error:
-        raise HTTPException(422, str(error)) from error
-    group.name = payload.name
-    group.description = payload.description
-    group.members = [
-        GroupMember(instrument_id=member.instrument_id, weight=member.weight)
-        for member in payload.members
-    ]
-    db.commit()
-    db.refresh(group)
-    return group_dict(group)
-
-
-@router.delete("/groups/{group_id}")
-def delete_group(group_id: int, db: Session = Depends(get_session)):
-    group = db.get(AssetGroup, group_id)
-    if group is None:
-        raise HTTPException(404, "group not found")
-    db.delete(group)
-    db.commit()
-    return {"ok": True}
 

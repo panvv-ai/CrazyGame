@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from src.crazygame.domain.groups import normalize_weights, shared_group_scope
-from src.crazygame.domain.models import AssetGroup, Instrument, WatchlistItem
+from src.crazygame.domain.models import Instrument, WatchlistItem
 
 
 def instrument_dict(instrument: Instrument) -> dict:
@@ -25,30 +24,6 @@ def watchlist_dict(item: WatchlistItem) -> dict:
         "kind": item.kind,
         "sort_order": item.sort_order,
         **instrument_dict(item.instrument),
-    }
-
-
-def group_dict(group: AssetGroup) -> dict:
-    """序列化组合、分类和归一后成员权重。"""
-    weights = normalize_weights([member.weight for member in group.members])
-    try:
-        scope = shared_group_scope([member.instrument for member in group.members])
-    except ValueError:
-        scope = "mixed"
-    return {
-        "id": group.id,
-        "name": group.name,
-        "description": group.description,
-        "scope": scope,
-        "members": [
-            {
-                "instrument_id": member.instrument_id,
-                "weight": member.weight,
-                "normalized_weight": normalized,
-                **instrument_dict(member.instrument),
-            }
-            for member, normalized in zip(group.members, weights)
-        ],
     }
 
 

@@ -1,0 +1,191 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+
+from src.crazygame.core.migrations import migrate_legacy_portfolios
+from support import make_client, seed_instruments
+
+LEGACY_SCHEMA = [
+    """
+    CREATE TABLE holdings (
+        id INTEGER PRIMARY KEY,
+        instrument_id INTEGER NOT NULL,
+        quantity FLOAT NOT NULL,
+        average_cost FLOAT NOT NULL,
+        note VARCHAR(500) DEFAULT '',
+        updated_at DATETIME
+    )
+    """,
+    """
+    CREATE TABLE asset_groups (
+        id INTEGER PRIMARY KEY,
+        name VARCHAR(120) NOT NULL,
+        description VARCHAR(500) DEFAULT '',
+        sort_order INTEGER DEFAULT 0,
+        created_at DATETIME,
+        updated_at DATETIME
+    )
+    """,
+    """
+    CREATE TABLE group_members (
+        id INTEGER PRIMARY KEY,
+        group_id INTEGER NOT NULL,
+        instrument_id INTEGER NOT NULL,
+        weight FLOAT NOT NULL
+    )
+    """,
+]
+
+
+def add_instrument(
+    conn, symbol: str, *, market: str = "CN", asset_type: str = "stock"
+) -> int:
+    conn.execute(
+        text(
+            "INSERT INTO instruments "
+            "(symbol, name, market, asset_type, currency, quote_mode, created_at) "
+            "VALUES (:symbol, :symbol, :market, :asset_type, 'CNY', 'realtime', "
+            "'2026-01-01 00:00:00')"
+        ),
+        {"symbol": symbol, "market": market, "asset_type": asset_type},
+    )
+    return conn.execute(text("SELECT last_insert_rowid()")).scalar()
+
+
+def prepare_legacy(conn) -> None:
+    for statement in LEGACY_SCHEMA:
+        conn.execute(text(statement))
+
+
+def add_holding(conn, instrument_id: int, quantity: float, average_cost: float) -> None:
+    conn.execute(
+        text(
+            "INSERT INTO holdings (instrument_id, quantity, average_cost, note) "
+            "VALUES (:instrument_id, :quantity, :average_cost, '')"
+        ),
+        {
+            "instrument_id": instrument_id,
+            "quantity": quantity,
+            "average_cost": average_cost,
+        },
+    )
+
+
+def test_migration_is_idempotent(tmp_path: Path):
+    client = make_client(tmp_path)
+    with client.app.state.engine.begin() as conn:
+        prepare_legacy(conn)
+        instrument_id = add_instrument(conn, "600519")
+        add_holding(conn, instrument_id, 10.0, 1000.0)
+        migrate_legacy_portfolios(conn)
+        migrate_legacy_portfolios(conn)
+        assert conn.execute(text("SELECT COUNT(*) FROM portfolios")).scalar() == 1
+        assert conn.execute(text("SELECT COUNT(*) FROM portfolio_trades")).scalar() == 1
+
+
+def test_legacy_holding_becomes_portfolio_with_one_trade(tmp_path: Path):
+    client = make_client(tmp_path)
+    with client.app.state.engine.begin() as conn:
+        prepare_legacy(conn)
+        instrument_id = add_instrument(conn, "600519")
+        add_holding(conn, instrument_id, 10.0, 1000.0)
+        migrate_legacy_portfolios(conn)
+        row = conn.execute(
+            text("SELECT name, scope, currency FROM portfolios")
+        ).first()
+        assert row[0] == "我的持仓"
+        assert row[1] == "cn"
+        assert row[2] == "CNY"
+        trade = conn.execute(
+            text("SELECT side, quantity, price, note FROM portfolio_trades")
+        ).first()
+        assert trade[0] == "buy"
+        assert trade[1] == 10.0
+        assert trade[2] == 1000.0
+        assert trade[3] == "migrated"
+
+
+def test_mixed_scope_holdings_split_into_separate_portfolios(tmp_path: Path):
+    client = make_client(tmp_path)
+    with client.app.state.engine.begin() as conn:
+        prepare_legacy(conn)
+        cn_id = add_instrument(conn, "600519")
+        us_id = add_instrument(conn, "AAPL", market="US")
+        add_holding(conn, cn_id, 10.0, 1000.0)
+        add_holding(conn, us_id, 5.0, 200.0)
+        migrate_legacy_portfolios(conn)
+        scopes = [
+            row[0]
+            for row in conn.execute(
+                text("SELECT scope FROM portfolios ORDER BY scope")
+            ).fetchall()
+        ]
+        assert scopes == ["cn", "us"]
+
+
+def test_transfer_rejects_groups_module(tmp_path: Path):
+    client = make_client(tmp_path)
+    response = client.post(
+        "/api/transfer/export",
+        json={"modules": ["groups"], "include_credentials": False, "password": "12345678"},
+    )
+    assert response.status_code == 400
+
+
+def test_transfer_roundtrip_portfolios(tmp_path: Path):
+    client = make_client(tmp_path, name="source.db")
+    cn_id, _ = seed_instruments(client)
+    created = client.post(
+        "/api/portfolios",
+        json={
+            "name": "稳健底仓",
+            "description": "迁移测试",
+            "capital": 20000.0,
+            "instrument_ids": [cn_id],
+        },
+    )
+    assert created.status_code == 201, created.text
+    portfolio_id = created.json()["id"]
+    trade = client.post(
+        f"/api/portfolios/{portfolio_id}/trades",
+        json={
+            "instrument_id": cn_id,
+            "side": "buy",
+            "trade_date": "2026-11-24",
+            "input_mode": "amount",
+            "amount": 3000.0,
+        },
+    )
+    assert trade.status_code == 201, trade.text
+
+    exported = client.post(
+        "/api/transfer/export",
+        json={
+            "modules": ["portfolios"],
+            "include_credentials": False,
+            "password": "12345678",
+        },
+    )
+    assert exported.status_code == 200, exported.text
+
+    other: TestClient = make_client(tmp_path, name="target.db")
+    imported = other.post(
+        "/api/transfer/import",
+        files={
+            "file": (
+                "bundle.crazygame",
+                exported.content,
+                "application/octet-stream",
+            )
+        },
+        data={"password": "12345678", "modules": json.dumps(["portfolios"])},
+    )
+    assert imported.status_code == 200, imported.text
+
+    with other.app.state.session_factory() as db:
+        assert db.execute(text("SELECT COUNT(*) FROM portfolios")).scalar() == 1
+        assert db.execute(text("SELECT COUNT(*) FROM portfolio_trades")).scalar() == 1
