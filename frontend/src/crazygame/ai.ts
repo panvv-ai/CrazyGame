@@ -3,6 +3,7 @@ import type {
   AIChatSessionDetail,
   AIReportRecord,
   AISseEvent,
+  PortfolioReport,
   RecognizedInstrument,
 } from './types'
 import {
@@ -166,10 +167,18 @@ export const aiApi = {
       message: string
       session_id?: string
       instrument_id?: number
+      portfolio_id?: number
     },
     onEvent: (event: AISseEvent) => void,
     signal?: AbortSignal
   ) => streamRequest('/ai/chat/stream', body, onEvent, signal),
+
+  portfolioReport: (portfolioId: number) =>
+    isNativeCrazyGame()
+      ? Promise.reject(new Error('portfolio_report_unsupported'))
+      : jsonRequest<PortfolioReport>(`/ai/portfolio/${portfolioId}/report`, {
+          method: 'POST',
+        }),
 
   reportStream: (
     instrumentId: number,
