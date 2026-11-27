@@ -83,6 +83,7 @@ def overview_ranking(
                 "total_pnl_pct": item["total_pnl_pct"],
                 "day_change_pct": item["day_change_pct"],
                 "streak": item["streak"],
+                "created_at": item["created_at"],
             }
             for item in ordered
         ]

@@ -431,6 +431,7 @@ export interface RankingItem {
   total_pnl_pct: number | null
   day_change_pct: number | null
   streak: number
+  created_at: string
 }
 
 export interface WatchlistMover {

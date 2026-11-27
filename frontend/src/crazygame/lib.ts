@@ -26,6 +26,13 @@ export function resolveInitialLanguage(stored: string | null): Language {
   return stored === 'en-US' ? 'en-US' : 'zh-CN'
 }
 
+export const SCOPE_LABELS: Record<string, string> = {
+  cn: 'market.CN',
+  hk: 'market.HK',
+  us: 'market.US',
+  fund_open_end: 'asset.open_end_fund',
+}
+
 export function formatPercent(value: number | null | undefined): string {
   if (value === null || value === undefined || Number.isNaN(value)) return '--'
   return `${value > 0 ? '+' : ''}${value.toFixed(2)}%`
