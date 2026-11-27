@@ -168,7 +168,7 @@ def search_instruments(
                 response.json()
                 .get("QuotationCodeTable", {})
                 .get("Data", [])
-            )
+            ) or []
             break
         except (httpx.HTTPError, ValueError) as error:
             last_error = error

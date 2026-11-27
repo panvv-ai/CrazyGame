@@ -112,10 +112,21 @@ def test_ranking_sorts_desc_by_return_and_day(tmp_path: Path):
     assert [item["name"] for item in by_day] == ["快涨", "慢涨"]
 
 
-def test_ranking_failure_does_not_break_aggregate(tmp_path: Path):
+def test_ranking_failure_does_not_break_aggregate(tmp_path: Path, monkeypatch):
+    from src.crazygame.services.portfolio_service import PortfolioService
+
     client = make_client(tmp_path)
     two_portfolios(client)
-    client.app.state.quote_service.fail_points = True
+
+    original = PortfolioService.summary
+
+    def maybe_boom(self, db, portfolio, *, include_streak=True):
+        if include_streak:
+            raise RuntimeError("ranking exploded")
+        return original(self, db, portfolio, include_streak=include_streak)
+
+    monkeypatch.setattr(PortfolioService, "summary", maybe_boom)
+
     assert client.get("/api/overview/aggregate").status_code == 200
     assert client.get("/api/overview/ranking").status_code == 500
 

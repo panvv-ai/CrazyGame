@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 from sqlalchemy import select
@@ -36,6 +37,16 @@ class PortfolioService:
     def __init__(self, session_factory, quote_service):
         self.session_factory = session_factory
         self.quote_service = quote_service
+        self._points_cache: dict[tuple[int, int], list] = {}
+
+    def _daily_points(self, instrument, days: int) -> list:
+        """同一请求内同一标的只取一次日线，避免多组合重复拉取。"""
+        key = (instrument.id, days)
+        cached = self._points_cache.get(key)
+        if cached is None:
+            cached = self.quote_service.fetch_daily_points(instrument, days=days)
+            self._points_cache[key] = cached
+        return cached
 
     # -- 流水与定价 -------------------------------------------------
     def trade_rows(self, db, portfolio_id: int) -> list[PortfolioTrade]:
@@ -59,9 +70,7 @@ class PortfolioService:
 
     def price_for(self, instrument: Instrument, trade_date: date) -> tuple[float, date]:
         """取调仓日收盘价；缺失时回退到此前最近一天，再回退到最早一天。"""
-        points = self.quote_service.fetch_daily_points(
-            instrument, days=SERIES_LOOKBACK_DAYS
-        )
+        points = self._daily_points(instrument, SERIES_LOOKBACK_DAYS)
         usable = [(day, price) for day, price in points if price and price > 0]
         if not usable:
             raise PortfolioError("price_unavailable")
@@ -77,21 +86,41 @@ class PortfolioService:
 
     # -- 指标 -------------------------------------------------------
     def _series(self, portfolio: Portfolio, rows: list[PortfolioTrade], days: int):
-        prices: dict[int, dict[date, float]] = {}
-        for row in rows:
-            history = {
-                day: price
-                for day, price in self.quote_service.fetch_daily_points(
-                    row.instrument, days=days
-                )
-                if price and price > 0
+        instruments = {row.instrument_id: row.instrument for row in rows}
+        histories: dict[int, list] = {}
+        pending = []
+        for instrument_id, instrument in instruments.items():
+            cached = self._points_cache.get((instrument_id, days))
+            if cached is None:
+                pending.append((instrument_id, instrument))
+            else:
+                histories[instrument_id] = cached
+        if pending:
+            with ThreadPoolExecutor(max_workers=min(8, len(pending))) as pool:
+                futures = {
+                    pool.submit(self._daily_points, instrument, days): instrument_id
+                    for instrument_id, instrument in pending
+                }
+                for future, instrument_id in futures.items():
+                    try:
+                        histories[instrument_id] = future.result()
+                    except Exception:
+                        histories[instrument_id] = []
+        prices = {
+            instrument_id: {
+                day: price for day, price in points if price and price > 0
             }
-            prices.setdefault(row.instrument_id, history)
+            for instrument_id, points in histories.items()
+        }
         all_dates = sorted({day for history in prices.values() for day in history})
+        trades = [self._to_trade(row) for row in rows]
+        if trades:
+            first_trade = min(trade.trade_date for trade in trades)
+            all_dates = [day for day in all_dates if day >= first_trade]
         if not all_dates:
             return []
         return time_weighted_series(
-            [self._to_trade(row) for row in rows],
+            trades,
             prices,
             all_dates,
             portfolio.capital,

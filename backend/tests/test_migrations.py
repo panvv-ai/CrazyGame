@@ -127,6 +127,70 @@ def test_mixed_scope_holdings_split_into_separate_portfolios(tmp_path: Path):
         assert scopes == ["cn", "us"]
 
 
+def test_legacy_group_becomes_empty_portfolio(tmp_path: Path):
+    client = make_client(tmp_path)
+    with client.app.state.engine.begin() as conn:
+        prepare_legacy(conn)
+        instrument_id = add_instrument(conn, "600519")
+        conn.execute(
+            text(
+                "INSERT INTO asset_groups (name, description, sort_order) "
+                "VALUES ('Core', '', 0)"
+            )
+        )
+        group_id = conn.execute(text("SELECT last_insert_rowid()")).scalar()
+        conn.execute(
+            text(
+                "INSERT INTO group_members (group_id, instrument_id, weight) "
+                "VALUES (:group_id, :instrument_id, 100)"
+            ),
+            {"group_id": group_id, "instrument_id": instrument_id},
+        )
+        migrate_legacy_portfolios(conn)
+
+        row = conn.execute(text("SELECT name, scope FROM portfolios")).first()
+        assert row[0] == "Core"
+        assert row[1] == "cn"
+        assert (
+            conn.execute(text("SELECT COUNT(*) FROM portfolio_trades")).scalar() == 0
+        )
+
+
+def test_ensure_schema_adds_missing_portfolio_column(tmp_path: Path):
+    from src.crazygame.core.config import AppConfig
+    from src.crazygame.core.database import build_engine, ensure_schema
+
+    config = AppConfig(
+        data_dir=tmp_path,
+        database_url=f"sqlite+pysqlite:///{tmp_path / 'schema.db'}",
+        encryption_key="schema-test-secret-key-long-enough",
+        enable_scheduler=False,
+    )
+    engine = build_engine(config)
+    with engine.begin() as conn:
+        # 旧库里的会话表没有组合上下文列
+        conn.execute(
+            text(
+                "CREATE TABLE ai_chat_sessions ("
+                "id VARCHAR(64) PRIMARY KEY,"
+                "active_instrument_id INTEGER,"
+                "title VARCHAR(160) DEFAULT '',"
+                "created_at DATETIME,"
+                "updated_at DATETIME)"
+            )
+        )
+
+    ensure_schema(engine)
+
+    with engine.begin() as conn:
+        columns = {
+            row[1]
+            for row in conn.execute(text("PRAGMA table_info(ai_chat_sessions)"))
+        }
+        assert "active_portfolio_id" in columns
+    engine.dispose()
+
+
 def test_transfer_rejects_groups_module(tmp_path: Path):
     client = make_client(tmp_path)
     response = client.post(

@@ -352,7 +352,7 @@ export function PortfoliosPage() {
                             <small>{position.symbol}</small>
                           </div>
                         </td>
-                        <td>{position.quantity}</td>
+                        <td>{position.quantity.toFixed(2)}</td>
                         <td>{position.average_cost.toFixed(2)}</td>
                         <td>
                           {position.current_price != null

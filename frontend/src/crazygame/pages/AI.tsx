@@ -6,7 +6,7 @@ import { aiApi } from '../ai'
 import { api } from '../api'
 import { ScopeTag } from '../components/ScopeTag'
 import { PageHeader } from '../components/ui'
-import { changeClass, formatPercent } from '../lib'
+import { formatPercent } from '../lib'
 import type {
   AIChatSession,
   AISseEvent,
@@ -142,7 +142,7 @@ export function AIPage() {
     }
   }
 
-  if (configured === false) {
+  if (configured === null) {
     return (
       <>
         <PageHeader
@@ -150,16 +150,12 @@ export function AIPage() {
           title={t('ai.title')}
           subtitle={t('ai.subtitle')}
         />
-        <section className="glass-panel ai-noconfig" data-testid="ai-noconfig">
-          <h3>{t('ai.noconfigTitle')}</h3>
-          <p>{t('ai.noconfigBody')}</p>
-          <Link className="button button-primary" to="/settings">
-            {t('ai.goSettings')}
-          </Link>
-        </section>
+        <p className="overview-placeholder">{t('common.loading')}</p>
       </>
     )
   }
+
+  const needsSetup = configured === false
 
   return (
     <>
@@ -194,13 +190,12 @@ export function AIPage() {
                   })
                 }
               >
-                <span className={`ico ${changeClass(portfolio.total_pnl_pct)}`}>
-                  {formatPercent(portfolio.total_pnl_pct)}
-                </span>
+                <span className="ico">{t('ai.contextPortfolio').slice(0, 1)}</span>
                 <span>
                   <strong>{portfolio.name}</strong>
                   <small>
-                    {t('ai.contextPortfolio')} · {portfolio.position_count}
+                    {t('ai.contextPortfolio')} · {portfolio.position_count} ·{' '}
+                    {formatPercent(portfolio.total_pnl_pct)}
                   </small>
                 </span>
                 <ScopeTag scope={portfolio.scope} />
@@ -256,6 +251,16 @@ export function AIPage() {
         </aside>
 
         <section className="glass-panel ai-main">
+          {needsSetup ? (
+            <div className="ai-noconfig" data-testid="ai-noconfig">
+              <h3>{t('ai.noconfigTitle')}</h3>
+              <p>{t('ai.noconfigBody')}</p>
+              <Link className="button button-primary" to="/settings">
+                {t('ai.goSettings')}
+              </Link>
+            </div>
+          ) : (
+            <>
           <header className="ai-head">
             {context ? (
               <>
@@ -295,7 +300,7 @@ export function AIPage() {
             {report ? <div className="bubble assistant">{report}</div> : null}
           </div>
 
-          <div className="composer">
+          <div className="ai-composer">
             <textarea
               data-testid="ai-composer"
               rows={1}
@@ -313,6 +318,8 @@ export function AIPage() {
               {t('ai.send')}
             </button>
           </div>
+            </>
+          )}
         </section>
       </div>
     </>

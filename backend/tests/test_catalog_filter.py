@@ -1,6 +1,20 @@
 from __future__ import annotations
 
-from src.crazygame.services.catalog import classify_search_item
+from src.crazygame.services import catalog
+from src.crazygame.services.catalog import classify_search_item, search_instruments
+
+
+class _EmptyResponse:
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return {"QuotationCodeTable": {"Data": None}}
+
+
+def test_search_without_matches_returns_empty(monkeypatch):
+    monkeypatch.setattr(catalog.httpx, "get", lambda *args, **kwargs: _EmptyResponse())
+    assert search_instruments("CXMT") == []
 
 
 def test_hk_warrant_excluded():

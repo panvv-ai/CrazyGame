@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '../api'
+import i18n from '../i18n'
 import '../i18n'
 import { AlertsPage } from './Alerts'
 
@@ -37,7 +38,7 @@ const rules = {
       enabled: true,
       once_per_day: true,
       market_hours_only: true,
-      cooldown_minutes: 30,
+      cooldown_minutes: 1440,
     },
   ],
 }
@@ -145,6 +146,7 @@ describe('AlertsPage', () => {
     const rule = await screen.findByTestId('alert-rule')
     expect(rule.textContent).toContain('Moutai')
     expect(rule.textContent).toContain('1500')
+    expect(rule.textContent).toContain(i18n.t('alerts.frequencyDaily'))
   })
 
   it('subscribes a portfolio to the daily report', async () => {

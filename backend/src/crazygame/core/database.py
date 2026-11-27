@@ -69,6 +69,21 @@ def ensure_schema(engine) -> None:
                     "ADD COLUMN context_json TEXT DEFAULT '{}'"
                 )
             )
+
+        chat_columns = {
+            row[1]
+            for row in connection.execute(
+                text("PRAGMA table_info(ai_chat_sessions)")
+            ).fetchall()
+        }
+        if chat_columns and "active_portfolio_id" not in chat_columns:
+            connection.execute(
+                text(
+                    "ALTER TABLE ai_chat_sessions "
+                    "ADD COLUMN active_portfolio_id INTEGER "
+                    "REFERENCES portfolios(id) ON DELETE SET NULL"
+                )
+            )
         listed_fund_ids = []
         for instrument_id, symbol in connection.execute(
             text("SELECT id, symbol FROM instruments")

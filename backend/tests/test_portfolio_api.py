@@ -120,6 +120,67 @@ def test_trade_date_before_history_falls_back_to_earliest_close(tmp_path: Path):
     assert body["priced_at"] == "2026-11-20"
 
 
+def test_series_starts_at_the_first_trade(tmp_path: Path):
+    from datetime import date
+
+    client = make_client(tmp_path)
+    cn_id, _ = seed_instruments(client)
+    client.app.state.quote_service.points["600519"] = [
+        (date(2026, 11, 18), 1400.0),
+        (date(2026, 11, 20), 1400.0),
+        (date(2026, 11, 24), 1500.0),
+    ]
+    portfolio_id = create_portfolio(client, [cn_id])
+    client.post(
+        f"/api/portfolios/{portfolio_id}/trades",
+        json={
+            "instrument_id": cn_id,
+            "side": "buy",
+            "trade_date": "2026-11-20",
+            "input_mode": "amount",
+            "amount": 3000.0,
+        },
+    )
+    body = client.get(f"/api/portfolios/{portfolio_id}/series?days=365").json()
+    assert body["points"][0]["date"] == "2026-11-20"
+
+
+def test_summary_reuses_daily_points_within_one_request(tmp_path: Path):
+    from src.crazygame.domain.models import Portfolio
+    from src.crazygame.services.portfolio_service import PortfolioService
+
+    client = make_client(tmp_path)
+    cn_id, _ = seed_instruments(client)
+    portfolio_id = create_portfolio(client, [cn_id])
+    client.post(
+        f"/api/portfolios/{portfolio_id}/trades",
+        json={
+            "instrument_id": cn_id,
+            "side": "buy",
+            "trade_date": "2026-11-24",
+            "input_mode": "amount",
+            "amount": 3000.0,
+        },
+    )
+
+    quote_service = client.app.state.quote_service
+    calls = {"count": 0}
+    original = quote_service.fetch_daily_points
+
+    def counting(instrument, *, days=365):
+        calls["count"] += 1
+        return original(instrument, days=days)
+
+    quote_service.fetch_daily_points = counting
+    service = PortfolioService(client.app.state.session_factory, quote_service)
+    with client.app.state.session_factory() as db:
+        portfolio = db.get(Portfolio, portfolio_id)
+        service.summary(db, portfolio)
+        service.summary(db, portfolio)
+
+    assert calls["count"] == 1
+
+
 def test_detail_reports_market_value_and_cash(tmp_path: Path):
     client = make_client(tmp_path)
     cn_id, _ = seed_instruments(client)

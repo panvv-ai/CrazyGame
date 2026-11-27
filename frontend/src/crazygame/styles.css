@@ -3390,6 +3390,9 @@ strong {
   font-size: 0.73rem;
   color: var(--color-faint);
 }
+.pf-field > .chip {
+  align-self: flex-start;
+}
 .pf-field input,
 .pf-field select {
   width: 100%;
@@ -3549,7 +3552,7 @@ strong {
   background: oklch(30% 0.035 255 / 0.6);
   border: 1px solid var(--color-rule);
 }
-.composer {
+.ai-composer {
   display: flex;
   align-items: flex-end;
   gap: 0.6rem;
@@ -3558,7 +3561,7 @@ strong {
   background: var(--color-composer);
   color: var(--color-composer-ink);
 }
-.composer textarea {
+.ai-composer textarea {
   flex: 1;
   min-height: 1.6rem;
   max-height: 7rem;
@@ -3570,10 +3573,10 @@ strong {
   font-size: 0.88rem;
   line-height: 1.5;
 }
-.composer textarea::placeholder {
+.ai-composer textarea::placeholder {
   color: var(--color-composer-muted);
 }
-.composer .send {
+.ai-composer .send {
   border: 0;
   border-radius: 0.7rem;
   padding: 0.5rem 0.9rem;

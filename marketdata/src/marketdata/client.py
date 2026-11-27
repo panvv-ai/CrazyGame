@@ -18,6 +18,8 @@ INDEX_SECID: dict[str, str] = {
     "HSI": "100.HSI",
 }
 
+KLINE_CACHE_TTL_SEC = 300.0
+
 
 class MarketData:
     def __init__(self, config: ConfigProvider, metrics: MetricsSink | None = None):
@@ -80,7 +82,7 @@ class MarketData:
         response = self._kline_engine.fetch(
             request,
             min_count=min_count,
-            cache_ttl_sec=0,
+            cache_ttl_sec=KLINE_CACHE_TTL_SEC,
         )
         return response.data or []
 

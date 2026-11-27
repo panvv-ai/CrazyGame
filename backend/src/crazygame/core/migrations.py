@@ -165,23 +165,11 @@ def migrate_legacy_portfolios(connection) -> None:
             if len(scopes) != 1:
                 continue
             scope = scopes.pop()
-            portfolio_id = _insert_portfolio(
+            _insert_portfolio(
                 connection,
                 name=payload["name"],
-                description=payload["description"],
+                description=payload["description"] or "由旧加权组合迁移，请重新录入持仓",
                 scope=scope,
                 sort_order=order,
             )
             order += 1
-            for instrument_id, weight, _scope in members:
-                # 旧组合只有相对权重，没有金额；以 1.0 为名义价折算，保留相对比例。
-                _insert_trade(
-                    connection,
-                    portfolio_id=portfolio_id,
-                    instrument_id=instrument_id,
-                    trade_date=today,
-                    amount=weight,
-                    quantity=weight,
-                    price=1.0,
-                    note="migrated_weight",
-                )

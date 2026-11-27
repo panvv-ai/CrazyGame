@@ -118,6 +118,14 @@ export function AlertsPage() {
     }
   }
 
+  function frequencyLabel(minutes: number) {
+    if (minutes >= 1440) return t('alerts.frequencyDaily')
+    if (minutes === 360) return t('alerts.frequency6h')
+    if (minutes === 60) return t('alerts.frequency1h')
+    if (minutes === 30) return t('alerts.frequency30m')
+    return t('alerts.frequencyCustom', { count: minutes })
+  }
+
   async function markOne(message: InboxMessage) {
     if (message.read_at) return
     const stamp = new Date().toISOString()
@@ -212,7 +220,7 @@ export function AlertsPage() {
                     {rule.threshold}
                   </div>
                   <div className="ar-meta">
-                    <span>{t('alerts.frequency30m')}</span>
+                    <span>{frequencyLabel(rule.cooldown_minutes)}</span>
                     {rule.market_hours_only ? <span>{t('alerts.marketHoursOnly')}</span> : null}
                   </div>
                 </div>
