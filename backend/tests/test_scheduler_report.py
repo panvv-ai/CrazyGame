@@ -77,6 +77,20 @@ def test_generated_report_creates_inbox_message(tmp_path: Path):
     assert rows[0].read_at is None
 
 
+def test_retry_does_not_duplicate_messages(tmp_path: Path):
+    client = make_client(tmp_path)
+    stock_portfolio(client, subscribed=True)
+
+    generate_portfolio_reports(
+        client.app, now=datetime(2026, 11, 27, 16, 30, tzinfo=SHANGHAI)
+    )
+    generate_portfolio_reports(
+        client.app, now=datetime(2026, 11, 27, 16, 38, tzinfo=SHANGHAI)
+    )
+
+    assert len(inbox_rows(client)) == 1
+
+
 def test_non_trading_day_skips_generation(tmp_path: Path):
     client = make_client(tmp_path)
     stock_portfolio(client, subscribed=True)

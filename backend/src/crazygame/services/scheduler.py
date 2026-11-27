@@ -48,7 +48,7 @@ def generate_portfolio_reports(app, *, now: datetime | None = None) -> list[dict
     results = service.generate_all(today, language=_language(app.state.session_factory))
 
     for result in results:
-        if result.get("status") != "success":
+        if result.get("status") != "success" or result.get("cached"):
             continue
         payload = result.get("payload") or {}
         with app.state.session_factory() as db:

@@ -139,6 +139,11 @@ const zh = {
     noReportHint: '订阅后每天 16:30 自动生成。',
     cashOverdrawn: '投入金额已超过计划本金，现金为负。请调整本金或减少投入。',
     empty: '还没有组合。先创建一个组合。',
+    newPortfolio: '新建组合',
+    nameLabel: '组合名称',
+    capitalLabel: '计划本金（可留空）',
+    scopeLabel: '市场分类',
+    fundEstimated: '场外基金按估值',
   },
   watchlist: {
     eyebrow: '统一检索',
@@ -670,6 +675,11 @@ const en = {
     noReportHint: 'Subscribe to get one every day at 16:30.',
     cashOverdrawn: 'Invested amount exceeds your planned capital, so cash is negative. Adjust the capital or invest less.',
     empty: 'No portfolios yet. Create one first.',
+    newPortfolio: 'New portfolio',
+    nameLabel: 'Name',
+    capitalLabel: 'Planned capital (optional)',
+    scopeLabel: 'Market',
+    fundEstimated: 'Funds priced by estimate',
   },
   watchlist: {
     eyebrow: 'UNIFIED SEARCH',

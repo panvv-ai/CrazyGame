@@ -120,6 +120,87 @@ def test_trade_date_before_history_falls_back_to_earliest_close(tmp_path: Path):
     assert body["priced_at"] == "2026-11-20"
 
 
+def test_backdated_sell_is_rejected(tmp_path: Path):
+    client = make_client(tmp_path)
+    cn_id, _ = seed_instruments(client)
+    portfolio_id = create_portfolio(client, [cn_id])
+    client.post(
+        f"/api/portfolios/{portfolio_id}/trades",
+        json={
+            "instrument_id": cn_id,
+            "side": "buy",
+            "trade_date": "2026-11-24",
+            "input_mode": "shares",
+            "quantity": 2.0,
+        },
+    )
+    response = client.post(
+        f"/api/portfolios/{portfolio_id}/trades",
+        json={
+            "instrument_id": cn_id,
+            "side": "sell",
+            "trade_date": "2026-11-01",
+            "input_mode": "shares",
+            "quantity": 2.0,
+        },
+    )
+    assert response.status_code == 422
+    assert client.get(f"/api/portfolios/{portfolio_id}").status_code == 200
+
+
+def test_deleting_a_buy_that_breaks_the_ledger_is_rejected(tmp_path: Path):
+    client = make_client(tmp_path)
+    cn_id, _ = seed_instruments(client)
+    portfolio_id = create_portfolio(client, [cn_id])
+    buy = client.post(
+        f"/api/portfolios/{portfolio_id}/trades",
+        json={
+            "instrument_id": cn_id,
+            "side": "buy",
+            "trade_date": "2026-11-20",
+            "input_mode": "shares",
+            "quantity": 2.0,
+        },
+    ).json()
+    client.post(
+        f"/api/portfolios/{portfolio_id}/trades",
+        json={
+            "instrument_id": cn_id,
+            "side": "sell",
+            "trade_date": "2026-11-24",
+            "input_mode": "shares",
+            "quantity": 1.0,
+        },
+    )
+
+    response = client.delete(f"/api/portfolios/{portfolio_id}/trades/{buy['id']}")
+
+    assert response.status_code == 422
+    assert client.get(f"/api/portfolios/{portfolio_id}").status_code == 200
+
+
+def test_creates_an_empty_portfolio_that_can_receive_a_trade(tmp_path: Path):
+    client = make_client(tmp_path)
+    cn_id, _ = seed_instruments(client)
+    response = client.post(
+        "/api/portfolios",
+        json={"name": "空组合", "capital": 5000.0, "scope": "cn"},
+    )
+    assert response.status_code == 201, response.text
+    portfolio_id = response.json()["id"]
+    trade = client.post(
+        f"/api/portfolios/{portfolio_id}/trades",
+        json={
+            "instrument_id": cn_id,
+            "side": "buy",
+            "trade_date": "2026-11-24",
+            "input_mode": "amount",
+            "amount": 1000.0,
+        },
+    )
+    assert trade.status_code == 201, trade.text
+
+
 def test_series_starts_at_the_first_trade(tmp_path: Path):
     from datetime import date
 

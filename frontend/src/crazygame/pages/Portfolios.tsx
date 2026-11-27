@@ -6,13 +6,23 @@ import { api } from '../api'
 import { NewBadge } from '../components/NewBadge'
 import { ScopeTag } from '../components/ScopeTag'
 import { Button, PageHeader } from '../components/ui'
-import { changeClass, formatMoney, formatPercent, type Language } from '../lib'
+import { SCOPE_LABELS, changeClass, formatMoney, formatPercent, type Language } from '../lib'
 import type {
   PortfolioDetail,
   PortfolioReport,
+  PortfolioScope,
   PortfolioSummary,
   PortfolioTrade,
+  WatchlistItem,
 } from '../types'
+
+const SCOPE_OPTIONS: PortfolioScope[] = ['cn', 'hk', 'us', 'fund_open_end']
+
+function scopeOf(item: { market: string; asset_type: string }): PortfolioScope {
+  if (item.asset_type === 'open_end_fund') return 'fund_open_end'
+  if (item.asset_type === 'listed_etf') return 'cn'
+  return item.market.toLowerCase() as PortfolioScope
+}
 
 function Chart({ points }: { points: Array<{ date: string; value: number }> }) {
   if (points.length < 2) {
@@ -46,6 +56,7 @@ export function PortfoliosPage() {
   const language = i18n.language as Language
   const [searchParams, setSearchParams] = useSearchParams()
   const [items, setItems] = useState<PortfolioSummary[]>([])
+  const [watchlist, setWatchlist] = useState<WatchlistItem[]>([])
   const [detail, setDetail] = useState<PortfolioDetail | null>(null)
   const [series, setSeries] = useState<Array<{ date: string; value: number }>>([])
   const [report, setReport] = useState<PortfolioReport | null>(null)
@@ -60,6 +71,10 @@ export function PortfoliosPage() {
   const [tradeAmount, setTradeAmount] = useState('')
   const [tradeShares, setTradeShares] = useState('')
   const [tradePrice, setTradePrice] = useState<number | null>(null)
+  const [newOpen, setNewOpen] = useState(false)
+  const [newName, setNewName] = useState('')
+  const [newCapital, setNewCapital] = useState('')
+  const [newScope, setNewScope] = useState<PortfolioScope>('cn')
   const [tradeDate, setTradeDate] = useState(
     new Date().toISOString().slice(0, 10)
   )
@@ -89,6 +104,13 @@ export function PortfoliosPage() {
     return () => {
       active = false
     }
+  }, [])
+
+  useEffect(() => {
+    api
+      .watchlistQuotes()
+      .then((payload) => setWatchlist(payload.items))
+      .catch(() => undefined)
   }, [])
 
   useEffect(() => {
@@ -157,9 +179,50 @@ export function PortfoliosPage() {
     }
   }
 
+  const tradeOptions = useMemo(() => {
+    const seen = new Set<number>()
+    const options: Array<{ id: number; name: string }> = []
+    for (const position of detail?.positions ?? []) {
+      if (seen.has(position.instrument_id)) continue
+      seen.add(position.instrument_id)
+      options.push({ id: position.instrument_id, name: position.name })
+    }
+    const scope = detail?.scope
+    for (const item of watchlist) {
+      if (!scope || scopeOf(item) !== scope) continue
+      if (seen.has(item.instrument_id)) continue
+      seen.add(item.instrument_id)
+      options.push({ id: item.instrument_id, name: item.name })
+    }
+    return options
+  }, [detail, watchlist])
+
+  async function createPortfolio() {
+    const name = newName.trim()
+    if (!name) return
+    try {
+      const created = await api.createPortfolio({
+        name,
+        description: '',
+        scope: newScope,
+        capital: newCapital ? Number(newCapital) : null,
+        instrument_ids: [],
+      })
+      const payload = await api.portfolios()
+      setItems(payload.items)
+      setSelectedId(created.id)
+      setSearchParams({ id: String(created.id) }, { replace: true })
+      setNewOpen(false)
+      setNewName('')
+      setNewCapital('')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('common.unknownError'))
+    }
+  }
+
   async function openTrade() {
     if (!detail) return
-    const first = detail.positions[0]?.instrument_id ?? null
+    const first = tradeOptions[0]?.id ?? null
     setTradeInstrument(first)
     setTradeOpen(true)
     setTradeSide('buy')
@@ -213,6 +276,16 @@ export function PortfoliosPage() {
         eyebrow={t('portfolios.eyebrow')}
         title={t('portfolios.title')}
         subtitle={t('portfolios.subtitle')}
+        action={
+          <button
+            type="button"
+            className="button button-primary"
+            data-testid="new-portfolio"
+            onClick={() => setNewOpen(true)}
+          >
+            {t('portfolios.newPortfolio')}
+          </button>
+        }
       />
 
       {error ? <p className="form-error">{error}</p> : null}
@@ -404,12 +477,22 @@ export function PortfoliosPage() {
                     </div>
                   </header>
                   {report ? (
-                    <p className="insight-lead">
-                      {report.content_markdown
-                        .split('\n')
-                        .map((line) => line.trim())
-                        .find((line) => line && !line.startsWith('#') && !line.startsWith('>'))}
-                    </p>
+                    <>
+                      {report.payload?.fund_freshness === 'estimated' ? (
+                        <span className="tag fund" data-testid="fund-estimated">
+                          {t('portfolios.fundEstimated')}
+                        </span>
+                      ) : null}
+                      <p className="insight-lead">
+                        {report.content_markdown
+                          .split('\n')
+                          .map((line) => line.trim())
+                          .find(
+                            (line) =>
+                              line && !line.startsWith('#') && !line.startsWith('>')
+                          )}
+                      </p>
+                    </>
                   ) : (
                     <p className="overview-placeholder">{t('portfolios.noReportHint')}</p>
                   )}
@@ -422,6 +505,64 @@ export function PortfoliosPage() {
         </div>
       </div>
 
+      {newOpen ? (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <div className="glass-panel trade-dialog">
+            <h3>{t('portfolios.newPortfolio')}</h3>
+            <div className="pf-field">
+              <label htmlFor="portfolio-name">{t('portfolios.nameLabel')}</label>
+              <input
+                id="portfolio-name"
+                data-testid="portfolio-name"
+                value={newName}
+                onChange={(event) => setNewName(event.target.value)}
+              />
+            </div>
+            <div className="pf-field">
+              <label htmlFor="portfolio-capital">{t('portfolios.capitalLabel')}</label>
+              <input
+                id="portfolio-capital"
+                data-testid="portfolio-capital"
+                inputMode="decimal"
+                value={newCapital}
+                onChange={(event) => setNewCapital(event.target.value)}
+              />
+            </div>
+            <div className="pf-field">
+              <label htmlFor="portfolio-scope">{t('portfolios.scopeLabel')}</label>
+              <select
+                id="portfolio-scope"
+                value={newScope}
+                onChange={(event) => setNewScope(event.target.value as PortfolioScope)}
+              >
+                {SCOPE_OPTIONS.map((scope) => (
+                  <option key={scope} value={scope}>
+                    {t(SCOPE_LABELS[scope])}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="pf-head-actions">
+              <button
+                type="button"
+                className="button button-secondary"
+                onClick={() => setNewOpen(false)}
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                className="button button-primary"
+                data-testid="portfolio-save"
+                onClick={() => void createPortfolio()}
+              >
+                {t('common.save')}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {tradeOpen && detail ? (
         <div className="modal-backdrop" role="dialog" aria-modal="true">
           <div className="glass-panel trade-dialog" data-testid="trade-dialog">
@@ -430,6 +571,7 @@ export function PortfoliosPage() {
               <label htmlFor="trade-instrument">{t('portfolios.colName')}</label>
               <select
                 id="trade-instrument"
+                data-testid="trade-instrument"
                 value={tradeInstrument ?? ''}
                 onChange={(event) => {
                   const id = Number(event.target.value)
@@ -437,9 +579,9 @@ export function PortfoliosPage() {
                   void loadPrice(id)
                 }}
               >
-                {detail.positions.map((position) => (
-                  <option key={position.instrument_id} value={position.instrument_id}>
-                    {position.name}
+                {tradeOptions.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.name}
                   </option>
                 ))}
               </select>

@@ -7,7 +7,10 @@ from fastapi.testclient import TestClient
 
 from src.crazygame.domain.models import Instrument, Portfolio
 from src.crazygame.services.market import QuoteSnapshot
-from src.crazygame.services.portfolio_report import PortfolioReportService
+from src.crazygame.services.portfolio_report import (
+    DATA_ONLY_NOTICE,
+    PortfolioReportService,
+)
 from src.crazygame.services.portfolio_service import PortfolioService
 from support import make_client, quote, seed_instruments
 
@@ -158,6 +161,17 @@ def test_llm_failure_keeps_data_report(tmp_path: Path):
     assert result["status"] == "success"
     assert result["content_markdown"].strip()
     assert "boom" in result["error"]
+
+
+def test_llm_report_keeps_the_estimate_notice(tmp_path: Path):
+    client = make_client(tmp_path)
+    portfolio_id, _ = stock_portfolio(client)
+    service = build_service(client, ai=FakeAI(text="## 解读\n结构稳定，注意集中度。"))
+
+    result = service.generate_one(portfolio_id, TRADE_DATE, language="zh-CN")
+
+    assert result["content_markdown"].startswith("## 解读")
+    assert DATA_ONLY_NOTICE["zh-CN"] in result["content_markdown"]
 
 
 def test_only_subscribed_portfolios_are_generated(tmp_path: Path):

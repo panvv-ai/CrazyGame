@@ -370,14 +370,19 @@ class PortfolioService:
             resolved_quantity = float(quantity)
             resolved_amount = resolved_quantity * price
 
-        if side == "sell":
-            rows = self.trade_rows(db, portfolio.id)
-            current = positions_from_trades(
-                [self._to_trade(row) for row in rows]
-            ).get(instrument_id)
-            available = current.quantity if current else 0.0
-            if resolved_quantity > available + 1e-9:
-                raise PortfolioError("insufficient_position")
+        candidate = Trade(
+            instrument_id=instrument_id,
+            side=side,
+            trade_date=moment,
+            quantity=resolved_quantity,
+            amount=resolved_amount,
+            price=price,
+        )
+        ledger = [self._to_trade(row) for row in self.trade_rows(db, portfolio.id)]
+        try:
+            positions_from_trades([*ledger, candidate])
+        except ValueError as error:
+            raise PortfolioError("insufficient_position") from error
 
         row = PortfolioTrade(
             portfolio_id=portfolio.id,
@@ -395,3 +400,19 @@ class PortfolioService:
         db.refresh(row)
         row.instrument = instrument
         return self.trade_dict(row, priced_at=priced_at.isoformat())
+
+    def delete_trade(self, db, portfolio: Portfolio, trade_id: int) -> None:
+        """删除一笔流水；删除后账本不成立时整体回滚，不留半截数据。"""
+        row = db.get(PortfolioTrade, trade_id)
+        if row is None or row.portfolio_id != portfolio.id:
+            raise PortfolioError("trade_not_found")
+        db.delete(row)
+        db.flush()
+        try:
+            positions_from_trades(
+                [self._to_trade(item) for item in self.trade_rows(db, portfolio.id)]
+            )
+        except ValueError as error:
+            db.rollback()
+            raise PortfolioError("invalid_ledger") from error
+        db.commit()

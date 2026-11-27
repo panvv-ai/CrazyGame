@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from src.crazygame.api.dependencies import get_session
-from src.crazygame.domain.models import Portfolio, PortfolioReport, PortfolioTrade
+from src.crazygame.domain.models import Portfolio, PortfolioReport
 from src.crazygame.services.portfolio_report import report_dict
 from src.crazygame.services.portfolio_service import PortfolioError, PortfolioService
 
@@ -55,7 +55,7 @@ def _portfolio(db, portfolio_id: int) -> Portfolio:
 
 def _fail(error: PortfolioError) -> HTTPException:
     code = str(error)
-    status = 404 if code == "instrument_not_found" else 422
+    status = 404 if code in {"instrument_not_found", "trade_not_found"} else 422
     return HTTPException(status, detail={"code": code})
 
 
@@ -194,10 +194,15 @@ def add_trade(
 
 
 @router.delete("/{portfolio_id}/trades/{trade_id}")
-def delete_trade(portfolio_id: int, trade_id: int, db=Depends(get_session)):
-    row = db.get(PortfolioTrade, trade_id)
-    if row is None or row.portfolio_id != portfolio_id:
-        raise HTTPException(404, "trade not found")
-    db.delete(row)
-    db.commit()
+def delete_trade(
+    portfolio_id: int,
+    trade_id: int,
+    request: Request,
+    db=Depends(get_session),
+):
+    portfolio = _portfolio(db, portfolio_id)
+    try:
+        _service(request).delete_trade(db, portfolio, trade_id)
+    except PortfolioError as error:
+        raise _fail(error) from error
     return {"ok": True}

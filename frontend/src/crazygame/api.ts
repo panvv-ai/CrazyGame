@@ -177,6 +177,7 @@ export const api = {
   createPortfolio: (payload: {
     name: string
     description?: string
+    scope?: string
     capital?: number | null
     instrument_ids?: number[]
   }) =>

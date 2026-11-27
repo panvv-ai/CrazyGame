@@ -13,8 +13,10 @@ vi.mock('../api', () => ({
     portfolioSeries: vi.fn(),
     portfolioReportLatest: vi.fn(),
     updatePortfolio: vi.fn(),
+    createPortfolio: vi.fn(),
     addTrade: vi.fn(),
     search: vi.fn(),
+    watchlistQuotes: vi.fn(),
     instrumentSeries: vi.fn(),
   },
 }))
@@ -99,6 +101,37 @@ function mockAll(overrides: { detail?: unknown; summary?: unknown } = {}) {
       { date: '2026-11-27', value: 1510 },
     ],
   } as never)
+  vi.mocked(api.watchlistQuotes).mockResolvedValue({
+    items: [
+      {
+        id: 1,
+        instrument_id: 11,
+        kind: 'stock',
+        sort_order: 0,
+        symbol: '600519',
+        name: 'Moutai',
+        market: 'CN',
+        asset_type: 'stock',
+        currency: 'CNY',
+        quote_mode: 'realtime',
+        quote: null,
+      },
+      {
+        id: 2,
+        instrument_id: 22,
+        kind: 'stock',
+        sort_order: 1,
+        symbol: '300750',
+        name: 'CATL',
+        market: 'CN',
+        asset_type: 'stock',
+        currency: 'CNY',
+        quote_mode: 'realtime',
+        quote: null,
+      },
+    ],
+  } as never)
+  vi.mocked(api.createPortfolio).mockResolvedValue(detail as never)
   vi.mocked(api.addTrade).mockResolvedValue(detail.trades[0] as never)
 }
 
@@ -159,5 +192,39 @@ describe('PortfoliosPage', () => {
     await waitFor(() => {
       expect(api.updatePortfolio).toHaveBeenCalledWith(1, { report_subscribed: true })
     })
+  })
+
+  it('creates a portfolio from the dialog', async () => {
+    mockAll()
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('new-portfolio'))
+    fireEvent.change(screen.getByTestId('portfolio-name'), {
+      target: { value: 'New book' },
+    })
+    fireEvent.change(screen.getByTestId('portfolio-capital'), {
+      target: { value: '50000' },
+    })
+    fireEvent.click(screen.getByTestId('portfolio-save'))
+
+    await waitFor(() => {
+      expect(api.createPortfolio).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'New book', capital: 50000 })
+      )
+    })
+  })
+
+  it('offers watchlist instruments when trading into the portfolio', async () => {
+    mockAll()
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('open-trade'))
+
+    const options = Array.from(
+      screen.getByTestId('trade-instrument').querySelectorAll('option')
+    ).map((option) => option.textContent)
+
+    expect(options).toContain('Moutai')
+    expect(options).toContain('CATL')
   })
 })

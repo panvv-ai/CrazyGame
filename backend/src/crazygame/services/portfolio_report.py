@@ -85,6 +85,11 @@ class PortfolioReportService:
                     content = self.ai_client.complete(
                         self._messages(portfolio, payload, language)
                     )
+                    content = (
+                        content.rstrip()
+                        + "\n\n"
+                        + DATA_ONLY_NOTICE.get(language, DATA_ONLY_NOTICE["zh-CN"])
+                    )
                     model_label = str(getattr(self.ai_client, "model", "") or "")
                 except Exception as error:  # LLM 失败保留纯数据版
                     error_text = str(error)
