@@ -1,10 +1,21 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 import httpx
 
 from src.crazygame.domain.instruments import is_mainland_listed_fund_code
+
+HK_DERIVATIVE_TYPES = ("窝轮", "牛熊证", "衍生权证", "认股证")
+HK_DERIVATIVE_NAME = re.compile(r"[购沽牛熊]\s*[A-Z]?$")
+
+
+def _is_hk_derivative(name: str, security_type: str) -> bool:
+    """港股窝轮、牛熊证等衍生品不是股票，默认不进搜索结果。"""
+    if any(marker in security_type for marker in HK_DERIVATIVE_TYPES):
+        return True
+    return bool(HK_DERIVATIVE_NAME.search(name))
 
 
 class InstrumentSearchUnavailable(RuntimeError):
@@ -103,6 +114,8 @@ def classify_search_item(item: dict) -> InstrumentCandidate | None:
             quote_mode="realtime",
         )
     if classify == "HKStock" or "港" in security_type:
+        if _is_hk_derivative(str(item.get("Name") or ""), security_type):
+            return None
         return InstrumentCandidate(
             symbol=_normalize_symbol(raw_code, "HK"),
             name=str(item.get("Name") or raw_code),
