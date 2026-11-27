@@ -146,7 +146,6 @@ export function AIPage() {
     return (
       <>
         <PageHeader
-          eyebrow={t('ai.eyebrow')}
           title={t('ai.title')}
           subtitle={t('ai.subtitle')}
         />
@@ -160,7 +159,6 @@ export function AIPage() {
   return (
     <>
       <PageHeader
-        eyebrow={t('ai.eyebrow')}
         title={t('ai.title')}
         subtitle={t('ai.subtitle')}
       />
@@ -171,64 +169,80 @@ export function AIPage() {
         <aside className="glass-panel ai-contexts-panel">
           <h2>{t('ai.contexts')}</h2>
           <div className="ai-contexts">
-            {portfolios.map((portfolio) => (
-              <button
-                type="button"
-                key={`portfolio-${portfolio.id}`}
-                data-testid="ctx-portfolio"
-                className={`ctx-item ${
-                  context?.kind === 'portfolio' && context.id === portfolio.id
-                    ? 'is-on'
-                    : ''
-                }`}
-                onClick={() =>
-                  selectContext({
-                    kind: 'portfolio',
-                    id: portfolio.id,
-                    name: portfolio.name,
-                    scope: portfolio.scope,
-                  })
-                }
-              >
-                <span className="ico">{t('ai.contextPortfolio').slice(0, 1)}</span>
-                <span>
-                  <strong>{portfolio.name}</strong>
-                  <small>
-                    {t('ai.contextPortfolio')} · {portfolio.position_count} ·{' '}
-                    {formatPercent(portfolio.total_pnl_pct)}
-                  </small>
-                </span>
-                <ScopeTag scope={portfolio.scope} />
-              </button>
-            ))}
-            {instruments.map((item) => (
-              <button
-                type="button"
-                key={`instrument-${item.instrument_id}`}
-                data-testid="ctx-instrument"
-                className={`ctx-item ${
-                  context?.kind === 'instrument' && context.id === item.instrument_id
-                    ? 'is-on'
-                    : ''
-                }`}
-                onClick={() =>
-                  selectContext({
-                    kind: 'instrument',
-                    id: item.instrument_id,
-                    name: item.name,
-                    symbol: item.symbol,
-                  })
-                }
-              >
-                <span className="ico">
-                  {t(`asset.${item.asset_type}`).slice(0, 1)}
-                </span>
-                <span>
-                  <strong>{item.name}</strong>
-                  <small>{item.symbol}</small>
-                </span>
-              </button>
-            ))}
+            {portfolios.length ? (
+              <div className="ctx-group">
+                <h3>{t('ai.contextPortfolio')}</h3>
+                <div className="ctx-grid">
+                  {portfolios.map((portfolio) => (
+                    <button
+                      type="button"
+                      key={`portfolio-${portfolio.id}`}
+                      data-testid="ctx-portfolio"
+                      className={`ctx-item ${
+                        context?.kind === 'portfolio' && context.id === portfolio.id
+                          ? 'is-on'
+                          : ''
+                      }`}
+                      onClick={() =>
+                        selectContext({
+                          kind: 'portfolio',
+                          id: portfolio.id,
+                          name: portfolio.name,
+                          scope: portfolio.scope,
+                        })
+                      }
+                    >
+                      <span className="ctx-title">
+                        <span className="ico">{t('ai.contextPortfolio').slice(0, 1)}</span>
+                        <strong>{portfolio.name}</strong>
+                      </span>
+                      <small>
+                        {portfolio.position_count} ·{' '}
+                        {formatPercent(portfolio.total_pnl_pct)}
+                      </small>
+                      <ScopeTag scope={portfolio.scope} />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {instruments.length ? (
+              <div className="ctx-group">
+                <h3>{t('ai.contextInstrument')}</h3>
+                <div className="ctx-grid">
+                  {instruments.map((item) => (
+                    <button
+                      type="button"
+                      key={`instrument-${item.instrument_id}`}
+                      data-testid="ctx-instrument"
+                      className={`ctx-item ${
+                        context?.kind === 'instrument' &&
+                        context.id === item.instrument_id
+                          ? 'is-on'
+                          : ''
+                      }`}
+                      onClick={() =>
+                        selectContext({
+                          kind: 'instrument',
+                          id: item.instrument_id,
+                          name: item.name,
+                          symbol: item.symbol,
+                        })
+                      }
+                    >
+                      <span className="ctx-title">
+                        <span className="ico">
+                          {t(`asset.${item.asset_type}`).slice(0, 1)}
+                        </span>
+                        <strong>{item.name}</strong>
+                      </span>
+                      <small>{item.symbol}</small>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
           </div>
 
           {sessions.length ? (
@@ -279,7 +293,7 @@ export function AIPage() {
             {context?.kind === 'portfolio' ? (
               <button
                 type="button"
-                className="button button-ghost"
+                className="button button-ghost ai-report-btn"
                 data-testid="report-button"
                 onClick={() => void generateReport()}
               >

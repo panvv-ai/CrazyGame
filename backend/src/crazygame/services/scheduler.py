@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -20,11 +21,24 @@ def _language(session_factory) -> str:
         return row.value if row is not None and row.value else "zh-CN"
 
 
+def _daily_reports_enabled(session_factory) -> bool:
+    with session_factory() as db:
+        row = db.get(AppSetting, "daily_review")
+        if row is None or not row.value:
+            return True
+        try:
+            return bool(json.loads(row.value).get("enabled", True))
+        except (json.JSONDecodeError, AttributeError):
+            return True
+
+
 def generate_portfolio_reports(app, *, now: datetime | None = None) -> list[dict]:
     """生成当日全部已订阅组合的日报，并为每份成功日报写一条未读消息。"""
     config = app.state.config
     timezone = ZoneInfo(config.app_timezone)
     today = (now or datetime.now(timezone)).date()
+    if not _daily_reports_enabled(app.state.session_factory):
+        return []
     if not is_trading_day("CN", today):
         return []
 

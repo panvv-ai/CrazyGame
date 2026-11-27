@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { ChevronLeft, Menu } from 'lucide-react'
 
 import { api } from '../api'
 import { changeLanguage } from '../i18n'
@@ -32,7 +33,6 @@ export function SettingsPage() {
     () => window.localStorage.getItem(NAV_KEY) === 'collapsed'
   )
   const [capability, setCapability] = useState<string>('')
-  const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -75,7 +75,6 @@ export function SettingsPage() {
 
   async function saveAI() {
     if (!settings) return
-    setSaving(true)
     const payload = { ...settings, ai }
     try {
       const updated = await api.updateSettings(payload)
@@ -83,8 +82,21 @@ export function SettingsPage() {
       setAi(updated.ai)
     } catch {
       // Keep the typed values so nothing is lost.
-    } finally {
-      setSaving(false)
+    }
+  }
+
+  async function setDailyReport(enabled: boolean) {
+    if (!settings) return
+    const previous = settings
+    setSettings({ ...settings, daily_review_enabled: enabled })
+    try {
+      const updated = await api.updateSettings({
+        ...settings,
+        daily_review_enabled: enabled,
+      })
+      setSettings(updated)
+    } catch {
+      setSettings(previous)
     }
   }
 
@@ -99,21 +111,7 @@ export function SettingsPage() {
 
   return (
     <>
-      <PageHeader
-        eyebrow={t('settings.eyebrow')}
-        title={t('settings.title')}
-        subtitle={t('settings.subtitle')}
-        action={
-          <button
-            type="button"
-            className="button button-primary"
-            onClick={() => void saveAI()}
-            disabled={saving}
-          >
-            {t('common.save')}
-          </button>
-        }
-      />
+      <PageHeader title={t('settings.title')} />
 
       <div className={`settings-layout ${collapsed ? 'is-collapsed' : ''}`}>
         <nav className="settings-nav" aria-label={t('settings.navLabel')}>
@@ -125,7 +123,9 @@ export function SettingsPage() {
             aria-label={t('settings.navLabel')}
             onClick={toggleNav}
           >
+            <Menu size={15} />
             <span className="label">{t('settings.navLabel')}</span>
+            <ChevronLeft className="chev" size={14} />
           </button>
           <div className="settings-links">
             {SECTIONS.map((section) => (
@@ -250,21 +250,17 @@ export function SettingsPage() {
                   <div className="segmented">
                     <button
                       type="button"
+                      data-testid="daily-report-on"
                       className={settings?.daily_review_enabled ? 'is-on' : ''}
-                      onClick={() =>
-                        settings &&
-                        setSettings({ ...settings, daily_review_enabled: true })
-                      }
+                      onClick={() => void setDailyReport(true)}
                     >
                       {t('settings.enabledLabel')}
                     </button>
                     <button
                       type="button"
+                      data-testid="daily-report-off"
                       className={settings?.daily_review_enabled ? '' : 'is-on'}
-                      onClick={() =>
-                        settings &&
-                        setSettings({ ...settings, daily_review_enabled: false })
-                      }
+                      onClick={() => void setDailyReport(false)}
                     >
                       {t('settings.disabledLabel')}
                     </button>

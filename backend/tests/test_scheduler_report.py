@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
-from src.crazygame.domain.models import InboxMessage, Portfolio
+from src.crazygame.domain.models import AppSetting, InboxMessage, Portfolio
 from src.crazygame.services.scheduler import build_scheduler, generate_portfolio_reports
 from support import make_client, quote, seed_instruments
 
@@ -104,3 +104,22 @@ def test_non_trading_day_skips_generation(tmp_path: Path):
         from src.crazygame.domain.models import PortfolioReport
 
         assert db.scalars(select(PortfolioReport)).all() == []
+
+
+def test_disabled_daily_review_skips_generation(tmp_path: Path):
+    client = make_client(tmp_path)
+    stock_portfolio(client, subscribed=True)
+    with client.app.state.session_factory() as db:
+        db.add(
+            AppSetting(
+                key="daily_review",
+                value='{"enabled": false, "channel_ids": []}',
+            )
+        )
+        db.commit()
+
+    generate_portfolio_reports(
+        client.app, now=datetime(2026, 11, 27, 16, 30, tzinfo=SHANGHAI)
+    )
+
+    assert inbox_rows(client) == []

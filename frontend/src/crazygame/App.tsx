@@ -10,7 +10,7 @@ import {
   useNavigationType,
 } from 'react-router-dom'
 import {
-  Orbit,
+  Bell,
   Settings,
 } from 'lucide-react'
 import { m } from 'motion/react'
@@ -27,6 +27,7 @@ import { SettingsPage } from './pages/Settings'
 import { Loading } from './components/ui'
 import { primaryNavigation } from './navigation'
 import { useScrollMemory } from './scroll'
+import { useVisiblePolling } from './useVisiblePolling'
 
 const AIPage = lazy(() =>
   import('./pages/AI').then((module) => ({ default: module.AIPage }))
@@ -144,7 +145,21 @@ export default function App() {
   const navigationType = useNavigationType()
   const direction = navigationType === 'POP' ? -1 : 1
   const [bannerDismissed, setBannerDismissed] = useState(true)
+  const [unread, setUnread] = useState(0)
   useScrollMemory(location.pathname, navigationType)
+
+  function refreshUnread() {
+    api
+      .inbox(true)
+      .then((payload) => setUnread(payload.unread_count))
+      .catch(() => undefined)
+  }
+
+  useEffect(() => {
+    refreshUnread()
+  }, [location.pathname])
+
+  useVisiblePolling(refreshUnread, 60_000)
 
   useEffect(() => {
     api.settings()
@@ -172,10 +187,8 @@ export default function App() {
       <AuroraBackground />
       <header className="topbar">
         <NavLink to="/" className="brand">
-          <span className="brand-mark">
-            <Orbit size={18} />
-          </span>
-          <span>
+          <img className="brand-logo" src="/icon.svg" alt="" aria-hidden="true" />
+          <span className="brand-copy">
             <strong>{t('product.name')}</strong>
             <small>{t('product.tagline')}</small>
           </span>
@@ -190,6 +203,9 @@ export default function App() {
             >
               <Icon size={16} />
               {t(key)}
+              {path === '/portfolios' ? (
+                <span className="nav-reco">{t('nav.recommended')}</span>
+              ) : null}
             </NavLink>
           ))}
         </nav>
@@ -198,6 +214,19 @@ export default function App() {
             <i />
             {t('product.observing')}
           </span>
+          <button
+            className="utility-button"
+            onClick={() => navigate('/alerts')}
+            aria-label={t('nav.inbox')}
+            data-testid="inbox-bell"
+          >
+            <Bell size={17} />
+            {unread > 0 ? (
+              <span className="dot-badge" aria-hidden="true">
+                {unread > 99 ? '99+' : unread}
+              </span>
+            ) : null}
+          </button>
           <button
             className="utility-button"
             onClick={() => navigate('/settings')}

@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CrazyGame · 调仓表单设计稿</title>
+<style>
+:root {
+  color-scheme: dark;
+  --font-display: "Manrope", "Avenir Next", "SF Pro Display", "PingFang SC", sans-serif;
+  --font-body: "Manrope", "Avenir Next", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  --font-data: "SFMono-Regular", "Roboto Mono", "Menlo", monospace;
+
+  --color-paper: oklch(18% 0.052 259);
+  --color-paper-deep: oklch(13% 0.038 260);
+  --color-surface: oklch(29% 0.052 254 / 0.72);
+  --color-surface-strong: oklch(33% 0.056 252 / 0.9);
+  --color-surface-soft: oklch(25% 0.04 254 / 0.66);
+  --color-surface-high: oklch(91% 0.025 248 / 0.96);
+  --color-ink: oklch(97% 0.014 248);
+  --color-ink-soft: oklch(84% 0.028 248);
+  --color-muted: oklch(75% 0.032 250);
+  --color-faint: oklch(65% 0.034 252);
+  --color-rule: oklch(82% 0.034 248 / 0.14);
+  --color-rule-strong: oklch(88% 0.04 244 / 0.25);
+  --color-accent: oklch(72% 0.16 268);
+  --color-cyan: oklch(79% 0.13 210);
+  --color-mint: oklch(79% 0.14 158);
+  --color-rose: oklch(73% 0.18 18);
+  --color-amber: oklch(82% 0.14 82);
+  --color-composer: oklch(94% 0.022 248);
+  --color-composer-ink: oklch(23% 0.035 258);
+  --color-composer-muted: oklch(49% 0.035 254);
+  --radius-sm: 0.75rem;
+  --radius-md: 1.125rem;
+  --radius-lg: 1.5rem;
+  --radius-pill: 999px;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  display: grid;
+  place-items: center;
+  padding: 2rem;
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: 0.875rem;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  background:
+    radial-gradient(circle at 50% -10%, oklch(66% 0.2 260 / 0.42), transparent 42rem),
+    linear-gradient(180deg, var(--color-paper) 0%, var(--color-paper-deep) 70%);
+}
+button, input, select { font: inherit; color: inherit; }
+
+/* ---- static page context behind the dialog ---- */
+.scene { position: fixed; inset: 0; display: grid; place-items: center; }
+.scene::after {
+  content: ""; position: absolute; inset: 0;
+  background: oklch(8% 0.02 260 / 0.62);
+  backdrop-filter: blur(0.55rem);
+}
+
+/* ---- dialog ---- */
+.dialog {
+  position: relative;
+  z-index: 1;
+  width: min(31rem, 100%);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--color-rule-strong);
+  border-radius: var(--radius-lg);
+  background: oklch(24% 0.045 257 / 0.98);
+  box-shadow:
+    0 2.2rem 6rem -2.4rem oklch(5% 0.02 260 / 0.95),
+    inset 0 1px 0 oklch(92% 0.02 250 / 0.08);
+  overflow: hidden;
+}
+
+.dialog-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.8rem;
+  padding: 1.25rem 1.4rem 1rem;
+}
+.dialog-head h2 { margin: 0; font-size: 1.05rem; font-weight: 650; letter-spacing: -0.01em; }
+.dialog-head p { margin: 0.2rem 0 0; color: var(--color-muted); font-size: 0.78rem; }
+.dialog-head p b { color: var(--color-ink-soft); font-weight: 620; }
+.close {
+  margin-left: auto; flex: none;
+  width: 2rem; height: 2rem; border-radius: 50%;
+  display: grid; place-items: center;
+  border: 1px solid var(--color-rule);
+  background: var(--color-surface-soft);
+  color: var(--color-muted);
+  cursor: pointer;
+}
+.close:hover { color: var(--color-ink); border-color: var(--color-rule-strong); }
+
+.dialog-body {
+  display: flex; flex-direction: column; gap: 1rem;
+  padding: 0.15rem 1.4rem 1.25rem;
+}
+
+.field { display: flex; flex-direction: column; gap: 0.4rem; }
+.field-label {
+  display: flex; align-items: center; gap: 0.5rem;
+  font-size: 0.72rem; color: var(--color-faint);
+  letter-spacing: 0.02em;
+}
+.field-label .spacer { margin-left: auto; }
+
+/* instrument select */
+.picker {
+  display: flex; align-items: center; gap: 0.7rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--color-rule-strong);
+  border-radius: var(--radius-md);
+  background: oklch(26% 0.04 255 / 0.8);
+  cursor: pointer;
+}
+.picker:hover { border-color: oklch(74% 0.14 262 / 0.55); }
+.picker .who { min-width: 0; }
+.picker .who strong { display: block; font-size: 0.9rem; font-weight: 620; }
+.picker .who small { font-family: var(--font-data); font-size: 0.68rem; color: var(--color-faint); }
+.picker .px { margin-left: auto; text-align: right; }
+.picker .px span { display: block; font-family: var(--font-data); font-size: 0.95rem; font-weight: 600; }
+.picker .px small { font-family: var(--font-data); font-size: 0.66rem; color: var(--color-faint); }
+.picker .chev { color: var(--color-faint); margin-left: 0.2rem; }
+
+.tag {
+  display: inline-flex; align-items: center; gap: 0.28rem;
+  padding: 0.1rem 0.4rem; border-radius: 0.4rem;
+  font-family: var(--font-data); font-size: 0.62rem;
+  border: 1px solid oklch(70% 0.12 25 / 0.4);
+  color: oklch(84% 0.09 28);
+}
+
+/* direction cards */
+.direction { display: grid; grid-template-columns: 1fr 1fr; gap: 0.55rem; }
+.dir-card {
+  position: relative;
+  display: grid; gap: 0.15rem;
+  padding: 0.7rem 0.85rem 0.65rem;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-md);
+  background: oklch(28% 0.04 255 / 0.55);
+  color: var(--color-muted);
+  text-align: left; cursor: pointer;
+  transition: border-color 160ms var(--ease-out), background 160ms var(--ease-out);
+}
+.dir-card .row { display: flex; align-items: center; gap: 0.45rem; }
+.dir-card .arrow {
+  display: grid; place-items: center;
+  width: 1.5rem; height: 1.5rem; border-radius: 0.45rem;
+  font-family: var(--font-data); font-size: 0.82rem;
+  background: oklch(34% 0.04 255 / 0.8);
+  color: var(--color-ink-soft);
+}
+.dir-card strong { font-size: 0.9rem; font-weight: 650; color: var(--color-ink-soft); }
+.dir-card small { font-size: 0.72rem; color: var(--color-faint); }
+.dir-card:hover { border-color: var(--color-rule-strong); }
+
+.dir-card.is-buy {
+  border-color: oklch(73% 0.18 18 / 0.75);
+  background: oklch(42% 0.1 18 / 0.28);
+}
+.dir-card.is-buy .arrow { background: oklch(48% 0.12 20 / 0.4); color: oklch(86% 0.1 22); }
+.dir-card.is-buy strong { color: oklch(88% 0.08 22); }
+
+.dir-card.is-sell {
+  border-color: oklch(72% 0.12 160 / 0.5);
+  background: oklch(32% 0.05 160 / 0.18);
+}
+.dir-card.is-sell .arrow { background: oklch(40% 0.07 160 / 0.35); color: oklch(84% 0.09 160); }
+.dir-card.is-sell strong { color: oklch(85% 0.07 160); }
+
+/* segmented */
+.segmented {
+  display: inline-flex; gap: 0.15rem; padding: 0.16rem;
+  border: 1px solid var(--color-rule-strong);
+  border-radius: var(--radius-pill);
+  background: oklch(26% 0.035 256 / 0.9);
+}
+.segmented button {
+  border: 0; background: none; cursor: pointer;
+  padding: 0.22rem 0.7rem; border-radius: var(--radius-pill);
+  font-size: 0.72rem; color: var(--color-muted);
+}
+.segmented button.is-on {
+  color: oklch(99% 0.005 250);
+  background: oklch(54% 0.13 262 / 0.9);
+}
+
+/* amount field */
+.amount {
+  display: flex; align-items: center; gap: 0.55rem;
+  padding: 0.55rem 0.75rem 0.55rem 0.9rem;
+  border: 1px solid var(--color-rule-strong);
+  border-radius: var(--radius-md);
+  background: oklch(21% 0.035 256 / 0.9);
+  transition: border-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
+}
+.amount:focus-within { border-color: oklch(74% 0.14 262 / 0.8); box-shadow: 0 0 0 3px oklch(60% 0.14 262 / 0.18); }
+.amount .unit { font-family: var(--font-data); font-size: 0.9rem; color: var(--color-faint); }
+.amount input {
+  flex: 1; min-width: 0; border: 0; outline: none; background: none;
+  font-family: var(--font-data); font-size: 1.25rem; font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.amount input::placeholder { color: var(--color-faint); font-weight: 500; }
+.amount .suffix { font-family: var(--font-data); font-size: 0.7rem; color: var(--color-faint); }
+
+/* summary */
+.summary {
+  display: flex; flex-direction: column; gap: 0.35rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px dashed oklch(72% 0.06 258 / 0.4);
+  border-radius: var(--radius-md);
+  background: oklch(29% 0.04 257 / 0.35);
+  font-size: 0.76rem; color: var(--color-muted);
+}
+.summary .line { display: flex; align-items: center; gap: 0.4rem; }
+.summary b { font-family: var(--font-data); color: var(--color-ink-soft); font-weight: 600; }
+.summary .ok { color: var(--color-mint); }
+
+/* footer */
+.dialog-foot {
+  display: flex; align-items: center; gap: 0.6rem;
+  padding: 0.9rem 1.4rem 1.15rem;
+  border-top: 1px solid var(--color-rule);
+  background: oklch(22% 0.04 258 / 0.5);
+}
+.dialog-foot .hint { font-size: 0.7rem; color: var(--color-faint); }
+.dialog-foot .actions { margin-left: auto; display: flex; gap: 0.5rem; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 2.25rem; padding: 0 1.05rem;
+  border-radius: var(--radius-pill); border: 1px solid transparent;
+  font-size: 0.8rem; font-weight: 620; cursor: pointer;
+  transition: transform 120ms var(--ease-out), background 160ms var(--ease-out);
+}
+.btn:hover { transform: translateY(-1px); }
+.btn.ghost { border-color: var(--color-rule-strong); background: none; color: var(--color-muted); }
+.btn.ghost:hover { color: var(--color-ink); }
+.btn.primary { background: var(--color-surface-high); color: var(--color-composer-ink); }
+
+/* spec note */
+.spec {
+  position: fixed; left: 1.5rem; bottom: 1.5rem; z-index: 2;
+  max-width: 21rem; padding: 0.85rem 1rem;
+  border: 1px solid var(--color-rule); border-radius: var(--radius-md);
+  background: oklch(20% 0.04 258 / 0.92);
+  font-size: 0.72rem; color: var(--color-muted);
+}
+.spec b { display: block; margin-bottom: 0.35rem; color: var(--color-ink-soft); font-size: 0.74rem; }
+.spec ol { margin: 0; padding-left: 1rem; display: grid; gap: 0.25rem; }
+</style>
+</head>
+<body>
+<div class="scene" aria-hidden="true"></div>
+
+<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+  <header class="dialog-head">
+    <div>
+      <h2 id="dlg-title">调仓</h2>
+      <p><b>稳健底仓</b> · 沪深 · 按当日收盘价成交</p>
+    </div>
+    <button class="close" aria-label="关闭">✕</button>
+  </header>
+
+  <div class="dialog-body">
+    <div class="field">
+      <div class="field-label">标的</div>
+      <div class="picker" tabindex="0">
+        <div class="who">
+          <strong>贵州茅台</strong>
+          <small>600519 · <span class="tag">A股</span> · 持仓 30 股</small>
+        </div>
+        <div class="px">
+          <span>1,412.30</span>
+          <small>−0.34%</small>
+        </div>
+        <span class="chev" aria-hidden="true">▾</span>
+      </div>
+    </div>
+
+    <div class="field">
+      <div class="field-label">方向</div>
+      <div class="direction" role="radiogroup" aria-label="方向">
+        <button class="dir-card is-buy" role="radio" aria-checked="true">
+          <span class="row"><span class="arrow">↑</span><strong>买入</strong></span>
+          <small>增加持仓，摊薄或加仓</small>
+        </button>
+        <button class="dir-card" role="radio" aria-checked="false">
+          <span class="row"><span class="arrow">↓</span><strong>卖出</strong></span>
+          <small>减少持仓，落袋或调结构</small>
+        </button>
+      </div>
+    </div>
+
+    <div class="field">
+      <div class="field-label">
+        数量
+        <span class="spacer"></span>
+        <span class="segmented" role="group" aria-label="输入方式">
+          <button class="is-on">按金额</button>
+          <button>按份额</button>
+        </span>
+      </div>
+      <label class="amount">
+        <span class="unit">¥</span>
+        <input value="10,000" aria-label="投入金额">
+        <span class="suffix">≈ 7.08 股</span>
+      </label>
+    </div>
+
+    <div class="field">
+      <div class="field-label">成交日</div>
+      <label class="amount" style="padding-block:.35rem">
+        <input type="date" value="2026-11-27" aria-label="成交日" style="font-size:.9rem;font-weight:500">
+      </label>
+    </div>
+
+    <div class="summary">
+      <span class="line">按 <b>11-27 收盘价 1,412.30</b> 成交，预计买入 <b>7.08 股</b></span>
+      <span class="line ok">现金可覆盖 · 调仓后仓位约 96%</span>
+    </div>
+  </div>
+
+  <footer class="dialog-foot">
+    <span class="hint">点击空白处或按 Esc 关闭</span>
+    <div class="actions">
+      <button class="btn ghost">取消</button>
+      <button class="btn primary">确认调仓</button>
+    </div>
+  </footer>
+</div>
+
+<aside class="spec">
+  <b>设计说明 · 待审核</b>
+  <ol>
+    <li>买入 / 卖出改为两张整块选择卡：颜色、箭头、一句用途说明。</li>
+    <li>按金额 / 按份额收进「数量」标签行，不再单独占一行。</li>
+    <li>金额输入使用大号等宽数字，右侧实时显示折算份额。</li>
+    <li>新增预估区：成交口径、折算股数、现金是否够用。</li>
+    <li>底部固定操作区：取消 + 确认调仓；点空白处或 Esc 关闭。</li>
+  </ol>
+</aside>
+</body>
+</html>

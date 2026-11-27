@@ -17,7 +17,6 @@ export function OverviewPage() {
   return (
     <>
       <PageHeader
-        eyebrow={t('overview.eyebrow')}
         title={t('nav.overview')}
         subtitle={t('overview.subtitle')}
         action={

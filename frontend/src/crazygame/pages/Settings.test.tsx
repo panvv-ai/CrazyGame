@@ -101,4 +101,17 @@ describe('SettingsPage', () => {
     expect(await screen.findAllByTestId('setting-row')).toHaveLength(2)
     expect(screen.getAllByTestId('setting-footnote')).toHaveLength(1)
   })
+
+  it('persists the daily report switch immediately', async () => {
+    mockAll()
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('daily-report-off'))
+
+    await waitFor(() => {
+      expect(api.updateSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ daily_review_enabled: false })
+      )
+    })
+  })
 })

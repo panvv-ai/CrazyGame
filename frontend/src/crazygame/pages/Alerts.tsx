@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { api } from '../api'
+import { Dialog } from '../components/Dialog'
 import { PageHeader } from '../components/ui'
 import type {
   AlertRule,
@@ -159,7 +160,6 @@ export function AlertsPage() {
   return (
     <>
       <PageHeader
-        eyebrow={t('alerts.eyebrow')}
         title={t('alerts.title')}
         subtitle={t('alerts.subtitle')}
         action={
@@ -307,10 +307,23 @@ export function AlertsPage() {
         </aside>
       </div>
 
-      {dialogOpen ? (
-        <div className="modal-backdrop" role="dialog" aria-modal="true">
-          <div className="glass-panel trade-dialog">
-            <h3>{t('alerts.create')}</h3>
+      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)}>
+        <div className="pf-dialog">
+          <header className="pf-dialog-head">
+            <div>
+              <h2>{t('alerts.create')}</h2>
+              <p>{t('alerts.createHint')}</p>
+            </div>
+            <button
+              type="button"
+              className="pf-dialog-close"
+              aria-label={t('common.close')}
+              onClick={() => setDialogOpen(false)}
+            >
+              ✕
+            </button>
+          </header>
+          <div className="pf-dialog-body">
             <div className="pf-field">
               <label htmlFor="alert-instrument">{t('alerts.instrument')}</label>
               <select
@@ -326,37 +339,43 @@ export function AlertsPage() {
                 ))}
               </select>
             </div>
-            <div className="segmented">
-              <button
-                type="button"
-                className={metric === 'price' ? 'is-on' : ''}
-                onClick={() => setMetric('price')}
-              >
-                {t('alerts.metricPrice')}
-              </button>
-              <button
-                type="button"
-                className={metric === 'change_pct' ? 'is-on' : ''}
-                onClick={() => setMetric('change_pct')}
-              >
-                {t('alerts.metricChange')}
-              </button>
+            <div className="pf-dialog-field">
+              <span className="pf-dialog-label">{t('alerts.metric')}</span>
+              <span className="segmented" role="group">
+                <button
+                  type="button"
+                  className={metric === 'price' ? 'is-on' : ''}
+                  onClick={() => setMetric('price')}
+                >
+                  {t('alerts.metricPrice')}
+                </button>
+                <button
+                  type="button"
+                  className={metric === 'change_pct' ? 'is-on' : ''}
+                  onClick={() => setMetric('change_pct')}
+                >
+                  {t('alerts.metricChange')}
+                </button>
+              </span>
             </div>
-            <div className="segmented">
-              <button
-                type="button"
-                className={direction === 'above' ? 'is-on' : ''}
-                onClick={() => setDirection('above')}
-              >
-                {t('alerts.above')}
-              </button>
-              <button
-                type="button"
-                className={direction === 'below' ? 'is-on' : ''}
-                onClick={() => setDirection('below')}
-              >
-                {t('alerts.below')}
-              </button>
+            <div className="pf-dialog-field">
+              <span className="pf-dialog-label">{t('alerts.direction')}</span>
+              <span className="segmented" role="group">
+                <button
+                  type="button"
+                  className={direction === 'above' ? 'is-on' : ''}
+                  onClick={() => setDirection('above')}
+                >
+                  {t('alerts.above')}
+                </button>
+                <button
+                  type="button"
+                  className={direction === 'below' ? 'is-on' : ''}
+                  onClick={() => setDirection('below')}
+                >
+                  {t('alerts.below')}
+                </button>
+              </span>
             </div>
             <div className="pf-field">
               <label htmlFor="alert-threshold">{t('alerts.threshold')}</label>
@@ -383,7 +402,10 @@ export function AlertsPage() {
                 <option value="6h">{t('alerts.frequency6h')}</option>
               </select>
             </div>
-            <div className="pf-head-actions">
+          </div>
+          <footer className="pf-dialog-foot">
+            <span className="hint">{t('portfolios.footHint')}</span>
+            <div className="pf-dialog-actions">
               <button
                 type="button"
                 className="button button-secondary"
@@ -400,9 +422,9 @@ export function AlertsPage() {
                 {t('common.save')}
               </button>
             </div>
-          </div>
+          </footer>
         </div>
-      ) : null}
+      </Dialog>
     </>
   )
 }

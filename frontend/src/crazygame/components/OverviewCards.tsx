@@ -18,11 +18,13 @@ function CardShell({
   title,
   subtitle,
   children,
+  action,
   testId,
 }: {
   title: string
   subtitle?: string
   children: React.ReactNode
+  action?: React.ReactNode
   testId?: string
 }) {
   return (
@@ -32,6 +34,7 @@ function CardShell({
           <h2>{title}</h2>
           {subtitle ? <p>{subtitle}</p> : null}
         </div>
+        {action ? <div className="overview-card-action">{action}</div> : null}
       </header>
       {children}
     </section>
@@ -146,24 +149,28 @@ export function RankingCard() {
   }, [sort, reloadKey])
 
   return (
-    <CardShell title={t('overview.ranking')} subtitle={t('overview.rankingSub')}>
-      <div className="segmented" role="group">
-        <button
-          type="button"
-          className={sort === 'return' ? 'is-on' : ''}
-          onClick={() => setSort('return')}
-        >
-          {t('overview.sortByReturn')}
-        </button>
-        <button
-          type="button"
-          className={sort === 'day' ? 'is-on' : ''}
-          onClick={() => setSort('day')}
-        >
-          {t('overview.sortByDay')}
-        </button>
-      </div>
-
+    <CardShell
+      title={t('overview.ranking')}
+      subtitle={t('overview.rankingSub')}
+      action={
+        <div className="segmented compact" role="group">
+          <button
+            type="button"
+            className={sort === 'return' ? 'is-on' : ''}
+            onClick={() => setSort('return')}
+          >
+            {t('overview.sortByReturn')}
+          </button>
+          <button
+            type="button"
+            className={sort === 'day' ? 'is-on' : ''}
+            onClick={() => setSort('day')}
+          >
+            {t('overview.sortByDay')}
+          </button>
+        </div>
+      }
+    >
       {failed ? (
         <div className="card-error" data-testid="ranking-error">
           <b>{t('overview.rankingFailed')}</b>

@@ -40,12 +40,10 @@ export function Eyebrow({ children }: { children: ReactNode }) {
 }
 
 export function PageHeader({
-  eyebrow,
   title,
   subtitle,
   action,
 }: {
-  eyebrow?: string
   title: string
   subtitle?: string
   action?: ReactNode
@@ -53,7 +51,6 @@ export function PageHeader({
   return (
     <header className="route-rail reveal">
       <div className="route-copy">
-        {eyebrow ? <Eyebrow>{eyebrow}</Eyebrow> : null}
         <h1>{title}</h1>
         {subtitle ? <p>{subtitle}</p> : null}
       </div>

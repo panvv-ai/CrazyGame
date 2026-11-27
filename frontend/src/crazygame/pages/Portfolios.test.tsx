@@ -227,4 +227,51 @@ describe('PortfoliosPage', () => {
     expect(options).toContain('Moutai')
     expect(options).toContain('CATL')
   })
+
+  it('edits the portfolio name and description', async () => {
+    mockAll()
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('edit-portfolio'))
+    fireEvent.change(screen.getByTestId('edit-name'), {
+      target: { value: 'Core book' },
+    })
+    fireEvent.change(screen.getByTestId('edit-description'), {
+      target: { value: 'Long-term bond sleeve' },
+    })
+    fireEvent.click(screen.getByTestId('edit-save'))
+
+    await waitFor(() => {
+      expect(api.updatePortfolio).toHaveBeenCalledWith(1, {
+        name: 'Core book',
+        description: 'Long-term bond sleeve',
+      })
+    })
+  })
+
+  it('closes the trade dialog when the backdrop is clicked', async () => {
+    mockAll()
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('open-trade'))
+    const dialog = await screen.findByTestId('trade-dialog')
+    fireEvent.click(dialog.parentElement as Element)
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('trade-dialog')).toBeNull()
+    })
+  })
+
+  it('closes the trade dialog on Escape', async () => {
+    mockAll()
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('open-trade'))
+    await screen.findByTestId('trade-dialog')
+    fireEvent.keyDown(document, { key: 'Escape' })
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('trade-dialog')).toBeNull()
+    })
+  })
 })

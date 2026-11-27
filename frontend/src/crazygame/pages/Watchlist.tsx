@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
+import { Bell, LineChart, Trash2 } from 'lucide-react'
 
 import { aiApi } from '../ai'
 import { api } from '../api'
@@ -41,6 +42,11 @@ const ASSET_LABELS: Record<string, string> = {
   stock: 'asset.stock',
   listed_etf: 'asset.listed_etf',
   open_end_fund: 'asset.open_end_fund',
+}
+
+function tagLabelKey(item: { market: string; asset_type: string }) {
+  if (item.asset_type === 'stock') return `market.${item.market}`
+  return ASSET_LABELS[item.asset_type]
 }
 
 function tagClass(item: { market: string; asset_type: string }) {
@@ -226,7 +232,6 @@ export function WatchlistPage() {
   return (
     <>
       <PageHeader
-        eyebrow={t('watchlist.eyebrow')}
         title={t('watchlist.title')}
         subtitle={t('watchlist.subtitle')}
         action={
@@ -280,7 +285,7 @@ export function WatchlistPage() {
                 <small>{item.symbol}</small>
               </span>
               <span className="side">
-                <span className={tagClass(item)}>{t(ASSET_LABELS[item.asset_type])}</span>
+                <span className={tagClass(item)}>{t(tagLabelKey(item))}</span>
                 <span className="faint tiny">{item.currency}</span>
                 <button
                   type="button"
@@ -340,7 +345,7 @@ export function WatchlistPage() {
                   <strong>{item.name}</strong>
                   <small>{item.symbol}</small>
                 </div>
-                <span className={tagClass(item)}>{t(ASSET_LABELS[item.asset_type])}</span>
+                <span className={tagClass(item)}>{t(tagLabelKey(item))}</span>
               </div>
               <div className="q-price">
                 <span className="px">
@@ -358,24 +363,27 @@ export function WatchlistPage() {
               <div className="q-actions">
                 <button
                   type="button"
-                  className="button button-ghost"
+                  className="q-action"
                   onClick={() => setChartItem(item)}
                 >
-                  {t('watchlist.viewDetails')}
+                  <LineChart size={13} />
+                  {t('watchlist.detailShort')}
                 </button>
                 <button
                   type="button"
-                  className="button button-ghost"
+                  className="q-action"
                   onClick={() => navigate(`/alerts?instrument=${item.instrument_id}`)}
                 >
-                  {t('alerts.create')}
+                  <Bell size={13} />
+                  {t('watchlist.alertShort')}
                 </button>
                 <button
                   type="button"
-                  className="button button-ghost"
+                  className="q-action is-danger"
                   onClick={() => void remove(item)}
                 >
-                  {t('common.delete')}
+                  <Trash2 size={13} />
+                  {t('watchlist.removeShort')}
                 </button>
               </div>
             </article>

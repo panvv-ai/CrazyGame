@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
 
 import { api } from '../api'
+import { Dialog } from '../components/Dialog'
 import { NewBadge } from '../components/NewBadge'
 import { ScopeTag } from '../components/ScopeTag'
 import { Button, PageHeader } from '../components/ui'
@@ -22,6 +23,13 @@ function scopeOf(item: { market: string; asset_type: string }): PortfolioScope {
   if (item.asset_type === 'open_end_fund') return 'fund_open_end'
   if (item.asset_type === 'listed_etf') return 'cn'
   return item.market.toLowerCase() as PortfolioScope
+}
+
+function optionTagKey(option: { market: string; asset_type: string }) {
+  if (option.asset_type === 'stock') return `market.${option.market}`
+  return option.asset_type === 'listed_etf'
+    ? 'asset.listed_etf'
+    : 'asset.open_end_fund'
 }
 
 function Chart({ points }: { points: Array<{ date: string; value: number }> }) {
@@ -75,6 +83,9 @@ export function PortfoliosPage() {
   const [newName, setNewName] = useState('')
   const [newCapital, setNewCapital] = useState('')
   const [newScope, setNewScope] = useState<PortfolioScope>('cn')
+  const [editOpen, setEditOpen] = useState(false)
+  const [editName, setEditName] = useState('')
+  const [editDescription, setEditDescription] = useState('')
   const [tradeDate, setTradeDate] = useState(
     new Date().toISOString().slice(0, 10)
   )
@@ -181,21 +192,55 @@ export function PortfoliosPage() {
 
   const tradeOptions = useMemo(() => {
     const seen = new Set<number>()
-    const options: Array<{ id: number; name: string }> = []
+    const options: Array<{
+      id: number
+      name: string
+      symbol: string
+      market: string
+      asset_type: string
+      quantity: number
+    }> = []
     for (const position of detail?.positions ?? []) {
       if (seen.has(position.instrument_id)) continue
       seen.add(position.instrument_id)
-      options.push({ id: position.instrument_id, name: position.name })
+      options.push({
+        id: position.instrument_id,
+        name: position.name,
+        symbol: position.symbol,
+        market: position.market,
+        asset_type: position.asset_type,
+        quantity: position.quantity,
+      })
     }
     const scope = detail?.scope
     for (const item of watchlist) {
       if (!scope || scopeOf(item) !== scope) continue
       if (seen.has(item.instrument_id)) continue
       seen.add(item.instrument_id)
-      options.push({ id: item.instrument_id, name: item.name })
+      options.push({
+        id: item.instrument_id,
+        name: item.name,
+        symbol: item.symbol,
+        market: item.market,
+        asset_type: item.asset_type,
+        quantity: 0,
+      })
     }
     return options
   }, [detail, watchlist])
+
+  const selectedOption = tradeOptions.find(
+    (option) => option.id === tradeInstrument
+  )
+  const positionQuantity = detail?.positions.find(
+    (position) => position.instrument_id === tradeInstrument
+  )?.quantity ?? 0
+  const displayPrice =
+    tradePrice ?? detail?.positions.find((p) => p.instrument_id === tradeInstrument)?.current_price ?? null
+  const shareUnit =
+    selectedOption?.asset_type === 'open_end_fund'
+      ? t('portfolios.unitFund')
+      : t('portfolios.unitStock')
 
   async function createPortfolio() {
     const name = newName.trim()
@@ -215,6 +260,29 @@ export function PortfoliosPage() {
       setNewOpen(false)
       setNewName('')
       setNewCapital('')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('common.unknownError'))
+    }
+  }
+
+  function openEdit() {
+    if (!detail) return
+    setEditName(detail.name)
+    setEditDescription(detail.description)
+    setEditOpen(true)
+  }
+
+  async function saveEdit() {
+    if (!detail) return
+    const name = editName.trim()
+    if (!name) return
+    try {
+      await api.updatePortfolio(detail.id, {
+        name,
+        description: editDescription,
+      })
+      setEditOpen(false)
+      await refreshDetail()
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : t('common.unknownError'))
     }
@@ -252,6 +320,24 @@ export function PortfoliosPage() {
     return amount / tradePrice
   }, [tradeMode, tradeShares, tradeAmount, tradePrice])
 
+  const tradeAmountValue = useMemo(() => {
+    if (tradeMode === 'amount') {
+      const amount = Number(tradeAmount)
+      return Number.isFinite(amount) && amount > 0 ? amount : null
+    }
+    if (previewQuantity == null || !tradePrice) return null
+    return previewQuantity * tradePrice
+  }, [tradeMode, tradeAmount, previewQuantity, tradePrice])
+
+  const cashCovers =
+    tradeSide === 'buy' && tradeAmountValue != null && detail
+      ? tradeAmountValue <= detail.cash
+      : null
+  const sellExceeds =
+    tradeSide === 'sell' && previewQuantity != null
+      ? previewQuantity > positionQuantity + 1e-9
+      : null
+
   async function submitTrade() {
     if (!detail || tradeInstrument == null) return
     try {
@@ -273,7 +359,6 @@ export function PortfoliosPage() {
   return (
     <>
       <PageHeader
-        eyebrow={t('portfolios.eyebrow')}
         title={t('portfolios.title')}
         subtitle={t('portfolios.subtitle')}
         action={
@@ -348,6 +433,13 @@ export function PortfoliosPage() {
                   </label>
                   <Button variant="secondary" onClick={() => void openTrade()}>
                     <span data-testid="open-trade">{t('portfolios.trade')}</span>
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    data-testid="edit-portfolio"
+                    onClick={openEdit}
+                  >
+                    {t('common.edit')}
                   </Button>
                 </div>
               </section>
@@ -505,173 +597,379 @@ export function PortfoliosPage() {
         </div>
       </div>
 
-      {newOpen ? (
-        <div className="modal-backdrop" role="dialog" aria-modal="true">
-          <div className="glass-panel trade-dialog">
-            <h3>{t('portfolios.newPortfolio')}</h3>
-            <div className="pf-field">
-              <label htmlFor="portfolio-name">{t('portfolios.nameLabel')}</label>
-              <input
-                id="portfolio-name"
-                data-testid="portfolio-name"
-                value={newName}
-                onChange={(event) => setNewName(event.target.value)}
-              />
-            </div>
-            <div className="pf-field">
-              <label htmlFor="portfolio-capital">{t('portfolios.capitalLabel')}</label>
-              <input
-                id="portfolio-capital"
-                data-testid="portfolio-capital"
-                inputMode="decimal"
-                value={newCapital}
-                onChange={(event) => setNewCapital(event.target.value)}
-              />
-            </div>
-            <div className="pf-field">
-              <label htmlFor="portfolio-scope">{t('portfolios.scopeLabel')}</label>
-              <select
-                id="portfolio-scope"
-                value={newScope}
-                onChange={(event) => setNewScope(event.target.value as PortfolioScope)}
-              >
-                {SCOPE_OPTIONS.map((scope) => (
-                  <option key={scope} value={scope}>
-                    {t(SCOPE_LABELS[scope])}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="pf-head-actions">
+      <Dialog open={newOpen} onClose={() => setNewOpen(false)}>
+        <div className="pf-dialog">
+            <header className="pf-dialog-head">
+              <div>
+                <h2>{t('portfolios.newPortfolio')}</h2>
+                <p>{t('portfolios.newHint')}</p>
+              </div>
               <button
                 type="button"
-                className="button button-secondary"
+                className="pf-dialog-close"
+                aria-label={t('common.close')}
                 onClick={() => setNewOpen(false)}
               >
-                {t('common.cancel')}
+                ✕
               </button>
-              <button
-                type="button"
-                className="button button-primary"
-                data-testid="portfolio-save"
-                onClick={() => void createPortfolio()}
-              >
-                {t('common.save')}
-              </button>
+            </header>
+            <div className="pf-dialog-body">
+              <div className="pf-field">
+                <label htmlFor="portfolio-name">{t('portfolios.nameLabel')}</label>
+                <input
+                  id="portfolio-name"
+                  data-testid="portfolio-name"
+                  value={newName}
+                  onChange={(event) => setNewName(event.target.value)}
+                />
+              </div>
+              <div className="pf-field">
+                <label htmlFor="portfolio-capital">
+                  {t('portfolios.capitalLabel')}
+                </label>
+                <input
+                  id="portfolio-capital"
+                  data-testid="portfolio-capital"
+                  inputMode="decimal"
+                  value={newCapital}
+                  onChange={(event) => setNewCapital(event.target.value)}
+                />
+              </div>
+              <div className="pf-field">
+                <label htmlFor="portfolio-scope">
+                  {t('portfolios.scopeLabel')}
+                </label>
+                <select
+                  id="portfolio-scope"
+                  value={newScope}
+                  onChange={(event) =>
+                    setNewScope(event.target.value as PortfolioScope)
+                  }
+                >
+                  {SCOPE_OPTIONS.map((scope) => (
+                    <option key={scope} value={scope}>
+                      {t(SCOPE_LABELS[scope])}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
+            <footer className="pf-dialog-foot">
+              <div className="pf-dialog-actions">
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  onClick={() => setNewOpen(false)}
+                >
+                  {t('common.cancel')}
+                </button>
+                <button
+                  type="button"
+                  className="button button-primary"
+                  data-testid="portfolio-save"
+                  onClick={() => void createPortfolio()}
+                >
+                  {t('common.save')}
+                </button>
+              </div>
+            </footer>
           </div>
-        </div>
-      ) : null}
+      </Dialog>
 
-      {tradeOpen && detail ? (
-        <div className="modal-backdrop" role="dialog" aria-modal="true">
-          <div className="glass-panel trade-dialog" data-testid="trade-dialog">
-            <h3>{t('portfolios.trade')}</h3>
-            <div className="pf-field">
-              <label htmlFor="trade-instrument">{t('portfolios.colName')}</label>
-              <select
-                id="trade-instrument"
-                data-testid="trade-instrument"
-                value={tradeInstrument ?? ''}
-                onChange={(event) => {
-                  const id = Number(event.target.value)
-                  setTradeInstrument(id)
-                  void loadPrice(id)
-                }}
-              >
-                {tradeOptions.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="segmented">
+      <Dialog open={editOpen} onClose={() => setEditOpen(false)}>
+        {detail ? (
+          <div className="pf-dialog">
+            <header className="pf-dialog-head">
+              <div>
+                <h2>{t('portfolios.editTitle')}</h2>
+                <p>{detail.name}</p>
+              </div>
               <button
                 type="button"
-                className={tradeSide === 'buy' ? 'is-on' : ''}
-                onClick={() => setTradeSide('buy')}
+                className="pf-dialog-close"
+                aria-label={t('common.close')}
+                onClick={() => setEditOpen(false)}
               >
-                {t('portfolios.buy')}
+                ✕
               </button>
-              <button
-                type="button"
-                className={tradeSide === 'sell' ? 'is-on' : ''}
-                onClick={() => setTradeSide('sell')}
-              >
-                {t('portfolios.sell')}
-              </button>
-            </div>
-            <div className="segmented">
-              <button
-                type="button"
-                className={tradeMode === 'amount' ? 'is-on' : ''}
-                onClick={() => setTradeMode('amount')}
-              >
-                {t('portfolios.byAmount')}
-              </button>
-              <button
-                type="button"
-                className={tradeMode === 'shares' ? 'is-on' : ''}
-                onClick={() => setTradeMode('shares')}
-              >
-                {t('portfolios.byShares')}
-              </button>
-            </div>
-            {tradeMode === 'amount' ? (
+            </header>
+            <div className="pf-dialog-body">
               <div className="pf-field">
-                <label htmlFor="trade-amount">{t('portfolios.amountLabel')}</label>
+                <label htmlFor="edit-name">{t('portfolios.nameLabel')}</label>
                 <input
-                  id="trade-amount"
-                  data-testid="trade-amount"
-                  inputMode="decimal"
-                  value={tradeAmount}
-                  onChange={(event) => setTradeAmount(event.target.value)}
+                  id="edit-name"
+                  data-testid="edit-name"
+                  value={editName}
+                  onChange={(event) => setEditName(event.target.value)}
                 />
               </div>
-            ) : (
               <div className="pf-field">
-                <label htmlFor="trade-shares">{t('portfolios.sharesLabel')}</label>
-                <input
-                  id="trade-shares"
-                  inputMode="decimal"
-                  value={tradeShares}
-                  onChange={(event) => setTradeShares(event.target.value)}
+                <label htmlFor="edit-description">
+                  {t('portfolios.descriptionLabel')}
+                </label>
+                <textarea
+                  id="edit-description"
+                  data-testid="edit-description"
+                  rows={3}
+                  value={editDescription}
+                  onChange={(event) => setEditDescription(event.target.value)}
                 />
               </div>
-            )}
-            <div className="pf-field">
-              <label htmlFor="trade-date">{t('portfolios.dateLabel')}</label>
-              <input
-                id="trade-date"
-                type="date"
-                value={tradeDate}
-                onChange={(event) => setTradeDate(event.target.value)}
-              />
             </div>
-            <p className="trade-preview">
-              {t('portfolios.previewQuantity')}{' '}
-              <b data-testid="trade-quantity-preview">
-                {previewQuantity != null ? previewQuantity.toFixed(2) : '--'}
-              </b>
-              {tradePrice != null ? (
-                <span className="hint">
-                  {' '}
-                  @ {tradePrice.toFixed(2)}
-                </span>
-              ) : null}
-            </p>
-            <div className="pf-head-actions">
-              <Button variant="secondary" onClick={() => setTradeOpen(false)}>
-                {t('common.cancel')}
-              </Button>
-              <Button variant="primary" onClick={() => void submitTrade()}>
-                {t('common.save')}
-              </Button>
-            </div>
+            <footer className="pf-dialog-foot">
+              <div className="pf-dialog-actions">
+                <Button variant="secondary" onClick={() => setEditOpen(false)}>
+                  {t('common.cancel')}
+                </Button>
+                <Button
+                  variant="primary"
+                  data-testid="edit-save"
+                  onClick={() => void saveEdit()}
+                >
+                  {t('common.save')}
+                </Button>
+              </div>
+            </footer>
           </div>
-        </div>
-      ) : null}
+        ) : null}
+      </Dialog>
+
+      <Dialog open={tradeOpen} onClose={() => setTradeOpen(false)}>
+        {detail ? (
+          <div className="pf-dialog" data-testid="trade-dialog">
+            <header className="pf-dialog-head">
+              <div>
+                <h2>{t('portfolios.trade')}</h2>
+                <p>
+                  <b>{detail.name}</b> · {t(SCOPE_LABELS[detail.scope])} ·{' '}
+                  {t('portfolios.tradePriceHint')}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="pf-dialog-close"
+                aria-label={t('common.close')}
+                onClick={() => setTradeOpen(false)}
+              >
+                ✕
+              </button>
+            </header>
+
+            <div className="pf-dialog-body">
+              <div className="pf-dialog-field">
+                <span className="pf-dialog-label">{t('portfolios.colName')}</span>
+                <div className="trade-picker">
+                  <div className="who">
+                    <strong>{selectedOption?.name ?? '--'}</strong>
+                    <small>
+                      {selectedOption?.symbol}
+                      {selectedOption
+                        ? ` · ${t(optionTagKey(selectedOption))} · ${t(
+                            'portfolios.heldLabel',
+                            {
+                              qty: positionQuantity.toFixed(0),
+                              unit: shareUnit,
+                            }
+                          )}`
+                        : ''}
+                    </small>
+                  </div>
+                  <div className="px">
+                    <span>
+                      {displayPrice != null ? displayPrice.toFixed(2) : '--'}
+                    </span>
+                  </div>
+                  <span className="chev" aria-hidden="true">
+                    ▾
+                  </span>
+                  <select
+                    id="trade-instrument"
+                    className="trade-picker-native"
+                    data-testid="trade-instrument"
+                    value={tradeInstrument ?? ''}
+                    onChange={(event) => {
+                      const id = Number(event.target.value)
+                      setTradeInstrument(id)
+                      void loadPrice(id)
+                    }}
+                  >
+                    {tradeOptions.map((option) => (
+                      <option key={option.id} value={option.id}>
+                        {option.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="pf-dialog-field">
+                <span className="pf-dialog-label">
+                  {t('portfolios.directionLabel')}
+                </span>
+                <div className="trade-dirs" role="radiogroup">
+                  <button
+                    type="button"
+                    className={`dir-card ${
+                      tradeSide === 'buy' ? 'is-buy' : ''
+                    }`}
+                    aria-checked={tradeSide === 'buy'}
+                    role="radio"
+                    onClick={() => setTradeSide('buy')}
+                  >
+                    <span className="row">
+                      <span className="arrow">↑</span>
+                      <strong>{t('portfolios.buy')}</strong>
+                    </span>
+                    <small>{t('portfolios.buyHint')}</small>
+                  </button>
+                  <button
+                    type="button"
+                    className={`dir-card ${
+                      tradeSide === 'sell' ? 'is-sell' : ''
+                    }`}
+                    aria-checked={tradeSide === 'sell'}
+                    role="radio"
+                    onClick={() => setTradeSide('sell')}
+                  >
+                    <span className="row">
+                      <span className="arrow">↓</span>
+                      <strong>{t('portfolios.sell')}</strong>
+                    </span>
+                    <small>{t('portfolios.sellHint')}</small>
+                  </button>
+                </div>
+              </div>
+
+              <div className="pf-dialog-field">
+                <span className="pf-dialog-label">
+                  {t('portfolios.quantityLabel')}
+                  <span className="spacer" />
+                  <span className="segmented" role="group">
+                    <button
+                      type="button"
+                      className={tradeMode === 'amount' ? 'is-on' : ''}
+                      onClick={() => setTradeMode('amount')}
+                    >
+                      {t('portfolios.byAmount')}
+                    </button>
+                    <button
+                      type="button"
+                      className={tradeMode === 'shares' ? 'is-on' : ''}
+                      onClick={() => setTradeMode('shares')}
+                    >
+                      {t('portfolios.byShares')}
+                    </button>
+                  </span>
+                </span>
+                {tradeMode === 'amount' ? (
+                  <label className="trade-amount">
+                    <span className="unit">¥</span>
+                    <input
+                      id="trade-amount"
+                      data-testid="trade-amount"
+                      inputMode="decimal"
+                      placeholder="0.00"
+                      value={tradeAmount}
+                      onChange={(event) => setTradeAmount(event.target.value)}
+                    />
+                    <span className="suffix" data-testid="trade-quantity-preview">
+                      {previewQuantity != null
+                        ? `≈ ${previewQuantity.toFixed(2)} ${shareUnit}`
+                        : ''}
+                    </span>
+                  </label>
+                ) : (
+                  <label className="trade-amount">
+                    <span className="unit">#</span>
+                    <input
+                      id="trade-shares"
+                      data-testid="trade-shares"
+                      inputMode="decimal"
+                      placeholder="0.00"
+                      value={tradeShares}
+                      onChange={(event) => setTradeShares(event.target.value)}
+                    />
+                    <span className="suffix">{shareUnit}</span>
+                  </label>
+                )}
+              </div>
+
+              <div className="pf-dialog-field">
+                <span className="pf-dialog-label">
+                  {t('portfolios.dateLabel')}
+                </span>
+                <label className="trade-amount is-compact">
+                  <input
+                    id="trade-date"
+                    type="date"
+                    value={tradeDate}
+                    onChange={(event) => setTradeDate(event.target.value)}
+                  />
+                </label>
+              </div>
+
+              <div className="trade-summary">
+                {previewQuantity != null && displayPrice != null ? (
+                  <span className="line">
+                    {t('portfolios.estFill', {
+                      date: tradeDate,
+                      price: displayPrice.toFixed(2),
+                      side:
+                        tradeSide === 'buy'
+                          ? t('portfolios.buy')
+                          : t('portfolios.sell'),
+                      qty: previewQuantity.toFixed(2),
+                      unit: shareUnit,
+                    })}
+                  </span>
+                ) : (
+                  <span className="line">{t('portfolios.fillEmpty')}</span>
+                )}
+                {tradeSide === 'buy' && cashCovers != null ? (
+                  <span className={`line ${cashCovers ? 'ok' : 'warn'}`}>
+                    {cashCovers
+                      ? t('portfolios.cashCovers')
+                      : t('portfolios.cashShort')}
+                  </span>
+                ) : null}
+                {tradeSide === 'sell' ? (
+                  <span className={`line ${sellExceeds ? 'warn' : 'ok'}`}>
+                    {sellExceeds
+                      ? t('portfolios.sellExceeds', {
+                          qty: positionQuantity.toFixed(2),
+                          unit: shareUnit,
+                        })
+                      : t('portfolios.sellAvailable', {
+                          qty: positionQuantity.toFixed(2),
+                          unit: shareUnit,
+                        })}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+            <footer className="pf-dialog-foot">
+              <span className="hint">{t('portfolios.footHint')}</span>
+              <div className="pf-dialog-actions">
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  onClick={() => setTradeOpen(false)}
+                >
+                  {t('common.cancel')}
+                </button>
+                <button
+                  type="button"
+                  className="button button-primary"
+                  data-testid="trade-submit"
+                  onClick={() => void submitTrade()}
+                >
+                  {t('portfolios.submitTrade')}
+                </button>
+              </div>
+            </footer>
+          </div>
+        ) : null}
+      </Dialog>
     </>
   )
 }
