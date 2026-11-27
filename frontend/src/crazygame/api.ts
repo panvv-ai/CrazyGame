@@ -147,6 +147,7 @@ export const api = {
     }),
 
   settings: () => request<AppSettings>('/settings'),
+  version: () => request<{ version: string; build_date: string }>('/version'),
   updateSettings: (payload: AppSettings) =>
     request<AppSettings>('/settings', { method: 'PUT', body: JSON.stringify(payload) }),
   testAICapabilities: (payload: AppSettings['ai']) =>
