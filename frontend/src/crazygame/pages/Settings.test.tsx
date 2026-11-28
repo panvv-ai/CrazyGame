@@ -25,9 +25,6 @@ const settings = {
     vision_model: '',
   },
   news: { enabled: true, provider: 'eastmoney', api_key: '' },
-  daily_review_channel_ids: [],
-  daily_review_in_app: true,
-  daily_review_enabled: true,
   disclaimer_dismissed: false,
 }
 
@@ -95,45 +92,14 @@ describe('SettingsPage', () => {
     expect(intro.textContent).toContain(i18n.t('settings.privacyIntro'))
   })
 
-  it('renders the notify settings as rows with a single footnote', async () => {
+  it('renders the notify settings as a single channel row with one footnote', async () => {
     mockAll()
     renderPage()
 
-    expect(await screen.findAllByTestId('setting-row')).toHaveLength(2)
+    expect(await screen.findAllByTestId('setting-row')).toHaveLength(1)
     expect(screen.getAllByTestId('setting-footnote')).toHaveLength(1)
-  })
-
-  it('lists configured channels as toggleable chips', async () => {
-    mockAll()
-    vi.mocked(api.channels).mockResolvedValue({
-      items: [
-        { id: 7, name: '飞书', type: 'feishu', config: {}, enabled: true },
-      ],
-    } as never)
-    renderPage()
-
-    const chip = await screen.findByTestId('channel-chip')
-    expect(chip.textContent).toBe('飞书')
-    fireEvent.click(chip)
-
-    await waitFor(() => {
-      expect(api.updateSettings).toHaveBeenCalledWith(
-        expect.objectContaining({ daily_review_channel_ids: [7] })
-      )
-    })
-  })
-
-  it('toggles the in-app channel on its own', async () => {
-    mockAll()
-    renderPage()
-
-    fireEvent.click(await screen.findByTestId('channel-in-app'))
-
-    await waitFor(() => {
-      expect(api.updateSettings).toHaveBeenCalledWith(
-        expect.objectContaining({ daily_review_in_app: false })
-      )
-    })
+    expect(screen.queryByTestId('daily-report-off')).toBeNull()
+    expect(screen.queryByTestId('channel-in-app')).toBeNull()
   })
 
   it('opens the channel manager', async () => {
@@ -143,18 +109,5 @@ describe('SettingsPage', () => {
     fireEvent.click(await screen.findByTestId('manage-channels'))
     expect(await screen.findByTestId('channel-manager')).toBeInTheDocument()
     expect(screen.getByTestId('add-feishu')).toBeInTheDocument()
-  })
-
-  it('persists the daily report switch immediately', async () => {
-    mockAll()
-    renderPage()
-
-    fireEvent.click(await screen.findByTestId('daily-report-off'))
-
-    await waitFor(() => {
-      expect(api.updateSettings).toHaveBeenCalledWith(
-        expect.objectContaining({ daily_review_enabled: false })
-      )
-    })
   })
 })

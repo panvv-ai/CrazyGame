@@ -32,6 +32,14 @@ const portfolio = {
   currency: 'CNY',
   capital: 20000,
   report_subscribed: false,
+  subscription: {
+    in_app: true,
+    push_enabled: false,
+    channel_ids: [],
+    frequency_days: 1,
+    last_pushed_on: null,
+    report_time: '16:30',
+  },
   created_at: '2026-03-12T00:00:00',
   market_value: 3020,
   total_value: 20020,
@@ -76,8 +84,6 @@ function mockShell(configured: boolean) {
       vision_model: '',
     },
     news: { enabled: true, provider: 'eastmoney', api_key: '' },
-    daily_review_channel_ids: [],
-    daily_review_enabled: true,
   } as never)
   vi.mocked(api.portfolios).mockResolvedValue({ items: [portfolio] } as never)
   vi.mocked(api.watchlistQuotes).mockResolvedValue(watchlist as never)

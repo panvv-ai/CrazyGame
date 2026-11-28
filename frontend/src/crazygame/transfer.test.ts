@@ -40,8 +40,6 @@ const state = {
     language: 'zh-CN',
     ai: { base_url: 'https://api.example.com', api_key: 'secret', model: 'm', vision_model: '' },
     news: { enabled: true, provider: 'eastmoney', api_key: 'news-secret' },
-    daily_review_enabled: true,
-    daily_review_channel_ids: [1],
   },
   quotes: {},
   series: {},

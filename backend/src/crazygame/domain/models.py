@@ -141,25 +141,6 @@ class NotificationDelivery(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
 
-class DailyReview(Base):
-    """按交易日生成的 AI 持仓健康简报，成功结果按日期唯一。"""
-    __tablename__ = "daily_reviews"
-    __table_args__ = (UniqueConstraint("trade_date", name="uq_daily_review_date"),)
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    trade_date: Mapped[str] = mapped_column(String(10), nullable=False)
-    language: Mapped[str] = mapped_column(String(16), nullable=False)
-    status: Mapped[str] = mapped_column(String(24), default="pending")
-    title: Mapped[str] = mapped_column(String(255), default="")
-    content: Mapped[str] = mapped_column(Text, default="")
-    snapshot_json: Mapped[str] = mapped_column(Text, default="{}")
-    model_label: Mapped[str] = mapped_column(String(120), default="")
-    notified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    error: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now)
-
-
 class AIReport(Base):
     """按需生成的单标的 AI 决策报告。"""
     __tablename__ = "ai_reports"

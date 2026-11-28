@@ -3,7 +3,6 @@ import type {
   AlertRule,
   AppSettings,
   CreatedAlertRule,
-  DailyReview,
   InboxMessage,
   Instrument,
   NotifyChannel,
@@ -176,9 +175,6 @@ export const api = {
       { method: 'POST', body: JSON.stringify(payload) }
     ),
 
-  dailyReviews: () => request<{ items: DailyReview[] }>('/reviews/daily'),
-  runDailyReview: () => request<{ status: string; id?: number }>('/reviews/daily/run', { method: 'POST' }),
-
   portfolios: () => request<{ items: PortfolioSummary[] }>('/portfolios'),
   portfolio: (id: number) => request<PortfolioDetail>(`/portfolios/${id}`),
   portfolioSeries: (id: number, days = 365) =>
@@ -207,6 +203,18 @@ export const api = {
     }
   ) =>
     request<PortfolioDetail>(`/portfolios/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  updatePortfolioSubscription: (
+    id: number,
+    payload: {
+      push_enabled: boolean
+      channel_ids: number[]
+      frequency_days: number
+    }
+  ) =>
+    request<PortfolioSummary>(`/portfolios/${id}/subscription`, {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),

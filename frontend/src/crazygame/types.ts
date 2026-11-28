@@ -114,22 +114,16 @@ export interface AppSettings {
   language: 'zh-CN' | 'en-US'
   ai: AISettings
   news: NewsSettings
-  daily_review_channel_ids: number[]
-  daily_review_in_app: boolean
-  daily_review_enabled: boolean
   disclaimer_dismissed?: boolean
 }
 
-export interface DailyReview {
-  id: number
-  trade_date: string
-  language: 'zh-CN' | 'en-US'
-  status: string
-  title: string
-  content: string
-  notified_at: string | null
-  error: string
-  created_at: string
+export interface PortfolioSubscription {
+  in_app: boolean
+  push_enabled: boolean
+  channel_ids: number[]
+  frequency_days: number
+  last_pushed_on: string | null
+  report_time: string
 }
 
 export interface AIInstrument {
@@ -266,6 +260,7 @@ export interface PortfolioSummary {
   currency: string
   capital: number | null
   report_subscribed: boolean
+  subscription: PortfolioSubscription
   created_at: string
   market_value: number
   total_value: number

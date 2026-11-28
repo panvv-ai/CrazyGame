@@ -4,7 +4,7 @@ import { ChevronLeft, Menu } from 'lucide-react'
 
 import { api } from '../api'
 import { changeLanguage } from '../i18n'
-import { ChannelChips, ChannelManager } from '../components/NotifyChannels'
+import { ChannelManager } from '../components/NotifyChannels'
 import { PageHeader } from '../components/ui'
 import type { AISettings, AppSettings, NotifyChannel } from '../types'
 
@@ -94,63 +94,8 @@ export function SettingsPage() {
     }
   }
 
-  async function setDailyReport(enabled: boolean) {
-    if (!settings) return
-    const previous = settings
-    setSettings({ ...settings, daily_review_enabled: enabled })
-    try {
-      const updated = await api.updateSettings({
-        ...settings,
-        daily_review_enabled: enabled,
-      })
-      setSettings(updated)
-    } catch {
-      setSettings(previous)
-    }
-  }
-
-  async function saveChannels(nextIds: number[], inApp: boolean) {
-    if (!settings) return
-    const previous = settings
-    const optimistic: AppSettings = {
-      ...settings,
-      daily_review_channel_ids: nextIds,
-      daily_review_in_app: inApp,
-    }
-    setSettings(optimistic)
-    try {
-      const updated = await api.updateSettings(optimistic)
-      setSettings(updated)
-    } catch {
-      setSettings(previous)
-    }
-  }
-
-  function toggleChannel(id: number) {
-    if (!settings) return
-    const current = settings.daily_review_channel_ids
-    const next = current.includes(id)
-      ? current.filter((item) => item !== id)
-      : [...current, id]
-    void saveChannels(next, settings.daily_review_in_app)
-  }
-
-  function toggleInApp() {
-    if (!settings) return
-    void saveChannels(
-      settings.daily_review_channel_ids,
-      !settings.daily_review_in_app
-    )
-  }
-
   function handleChannelsChanged(next: NotifyChannel[]) {
     setChannels(next)
-    if (!settings) return
-    const known = new Set(next.map((item) => item.id))
-    const kept = settings.daily_review_channel_ids.filter((id) => known.has(id))
-    if (kept.length !== settings.daily_review_channel_ids.length) {
-      void saveChannels(kept, settings.daily_review_in_app)
-    }
   }
 
   async function testCapabilities() {
@@ -296,50 +241,10 @@ export function SettingsPage() {
             <div className="setting-rows">
               <div className="setting-row" data-testid="setting-row">
                 <div className="label">
-                  <strong>{t('settings.dailyReport')}</strong>
-                  <span>{t('settings.dailyReportHint')}</span>
-                </div>
-                <div className="control">
-                  <div className="segmented">
-                    <button
-                      type="button"
-                      data-testid="daily-report-on"
-                      className={settings?.daily_review_enabled ? 'is-on' : ''}
-                      onClick={() => void setDailyReport(true)}
-                    >
-                      {t('settings.enabledLabel')}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="daily-report-off"
-                      className={settings?.daily_review_enabled ? '' : 'is-on'}
-                      onClick={() => void setDailyReport(false)}
-                    >
-                      {t('settings.disabledLabel')}
-                    </button>
-                  </div>
-                </div>
-              </div>
-              <div className="setting-row" data-testid="setting-row">
-                <div className="label">
                   <strong>{t('settings.channelLabel')}</strong>
                   <span>{t('settings.channelHint')}</span>
                 </div>
                 <div className="control">
-                  <button
-                    type="button"
-                    className={`chip ${settings?.daily_review_in_app ? 'is-on' : ''}`}
-                    aria-pressed={Boolean(settings?.daily_review_in_app)}
-                    data-testid="channel-in-app"
-                    onClick={toggleInApp}
-                  >
-                    {t('settings.inApp')}
-                  </button>
-                  <ChannelChips
-                    channels={channels}
-                    selected={settings?.daily_review_channel_ids ?? []}
-                    onToggle={toggleChannel}
-                  />
                   <button
                     type="button"
                     className="button button-ghost"

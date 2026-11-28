@@ -31,9 +31,6 @@ class SettingsPayload(BaseModel):
     language: str = "zh-CN"
     ai: AISettings | None = None
     news: NewsSettings | None = None
-    daily_review_channel_ids: list[int] = []
-    daily_review_in_app: bool = True
-    daily_review_enabled: bool = True
     disclaimer_dismissed: bool = False
 
 
@@ -78,15 +75,11 @@ def get_settings(request: Request, db=Depends(get_session)):
         ai = mask_config(ai)
     if news.get("api_key"):
         news = mask_config(news)
-    review = _get_json(db, "daily_review")
     ui = _get_json(db, "ui")
     return {
         "language": language.value if language else "zh-CN",
         "ai": ai,
         "news": news,
-        "daily_review_channel_ids": review.get("channel_ids", []),
-        "daily_review_in_app": review.get("in_app", True),
-        "daily_review_enabled": review.get("enabled", True),
         "disclaimer_dismissed": bool(ui.get("disclaimer_dismissed", False)),
     }
 
@@ -125,15 +118,6 @@ def update_settings(payload: SettingsPayload, request: Request, db=Depends(get_s
             )
         _put_json(db, "news", news_payload)
 
-    _put_json(
-        db,
-        "daily_review",
-        {
-            "channel_ids": payload.daily_review_channel_ids,
-            "in_app": payload.daily_review_in_app,
-            "enabled": payload.daily_review_enabled,
-        },
-    )
     _put_json(
         db,
         "ui",

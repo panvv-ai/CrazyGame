@@ -146,6 +146,12 @@ def _build_bundle(
                 "currency": item.currency,
                 "capital": item.capital,
                 "report_subscribed": item.report_subscribed,
+                "report_push_enabled": item.report_push_enabled,
+                "report_push_channel_ids": json.loads(
+                    item.report_push_channel_ids or "[]"
+                ),
+                "report_push_frequency_days": item.report_push_frequency_days,
+                "report_last_pushed_on": item.report_last_pushed_on,
                 "sort_order": item.sort_order,
                 "trades": [
                     {
@@ -191,7 +197,7 @@ def _build_bundle(
         if "alerts" in selected
         else []
     )
-    if "alerts" in selected:
+    if "alerts" in selected or "portfolios" in selected:
         rows = []
         for channel in channels:
             config = {}
@@ -330,46 +336,8 @@ async def import_transfer(
             else:
                 item.sort_order = int(row.get("sort_order") or item.sort_order)
 
-    if "portfolios" in selected_set:
-        for row in data.get("portfolios", []):
-            mapped: list[tuple[int, dict]] = []
-            for trade in row.get("trades", []):
-                instrument_id = id_map.get(int(trade["instrument_id"]))
-                if not instrument_id:
-                    continue
-                mapped.append((instrument_id, trade))
-            if not mapped:
-                continue
-            if db.scalar(select(Portfolio).where(Portfolio.name == str(row["name"]))):
-                continue
-            portfolio = Portfolio(
-                name=str(row["name"]),
-                description=str(row.get("description") or ""),
-                scope=str(row.get("scope") or "cn"),
-                currency=str(row.get("currency") or "CNY"),
-                capital=row.get("capital"),
-                report_subscribed=bool(row.get("report_subscribed")),
-                sort_order=int(row.get("sort_order") or 0),
-            )
-            db.add(portfolio)
-            db.flush()
-            for instrument_id, trade in mapped:
-                db.add(
-                    PortfolioTrade(
-                        portfolio_id=portfolio.id,
-                        instrument_id=instrument_id,
-                        side=str(trade["side"]),
-                        trade_date=str(trade["trade_date"]),
-                        input_mode=str(trade.get("input_mode") or "shares"),
-                        amount=trade.get("amount"),
-                        quantity=float(trade["quantity"]),
-                        price=float(trade["price"]),
-                        note=str(trade.get("note") or ""),
-                    )
-                )
-
-    if "alerts" in selected_set:
-        channel_map: dict[int, int] = {}
+    channel_map: dict[int, int] = {}
+    if "portfolios" in selected_set or "alerts" in selected_set:
         for row in data.get("channels", []):
             if row.get("type") == "local":
                 continue
@@ -396,6 +364,62 @@ async def import_transfer(
                     channel.config_encrypted = encrypted
                 channel.enabled = bool(row.get("enabled", True))
             channel_map[int(row["id"])] = channel.id
+
+    if "portfolios" in selected_set:
+        for row in data.get("portfolios", []):
+            mapped: list[tuple[int, dict]] = []
+            for trade in row.get("trades", []):
+                instrument_id = id_map.get(int(trade["instrument_id"]))
+                if not instrument_id:
+                    continue
+                mapped.append((instrument_id, trade))
+            if not mapped:
+                continue
+            if db.scalar(select(Portfolio).where(Portfolio.name == str(row["name"]))):
+                continue
+            mapped_channels: list[int] = []
+            for channel_id in row.get("report_push_channel_ids") or []:
+                try:
+                    mapped_channel = channel_map.get(int(channel_id))
+                except (TypeError, ValueError):
+                    mapped_channel = None
+                if mapped_channel is not None:
+                    mapped_channels.append(mapped_channel)
+            frequency_days = int(row.get("report_push_frequency_days") or 1)
+            if frequency_days not in {1, 2, 7, 30}:
+                frequency_days = 1
+            portfolio = Portfolio(
+                name=str(row["name"]),
+                description=str(row.get("description") or ""),
+                scope=str(row.get("scope") or "cn"),
+                currency=str(row.get("currency") or "CNY"),
+                capital=row.get("capital"),
+                report_subscribed=bool(row.get("report_subscribed")),
+                report_push_enabled=bool(row.get("report_push_enabled"))
+                and bool(mapped_channels),
+                report_push_channel_ids=json.dumps(mapped_channels),
+                report_push_frequency_days=frequency_days,
+                report_last_pushed_on=row.get("report_last_pushed_on"),
+                sort_order=int(row.get("sort_order") or 0),
+            )
+            db.add(portfolio)
+            db.flush()
+            for instrument_id, trade in mapped:
+                db.add(
+                    PortfolioTrade(
+                        portfolio_id=portfolio.id,
+                        instrument_id=instrument_id,
+                        side=str(trade["side"]),
+                        trade_date=str(trade["trade_date"]),
+                        input_mode=str(trade.get("input_mode") or "shares"),
+                        amount=trade.get("amount"),
+                        quantity=float(trade["quantity"]),
+                        price=float(trade["price"]),
+                        note=str(trade.get("note") or ""),
+                    )
+                )
+
+    if "alerts" in selected_set:
         for row in data.get("alerts", []):
             instrument_id = id_map.get(int(row["instrument_id"]))
             if not instrument_id:

@@ -149,3 +149,73 @@ def test_wrong_transfer_password_is_rejected(tmp_path: Path):
         assert imported.status_code == 400
     finally:
         client.__exit__(None, None, None)
+
+
+def test_portfolio_subscription_config_survives_transfer(tmp_path: Path):
+    (tmp_path / "source").mkdir(exist_ok=True)
+    (tmp_path / "target").mkdir(exist_ok=True)
+    source = make_client(tmp_path / "source")
+    target = make_client(tmp_path / "target")
+    try:
+        seed_items(source)
+        channel = source.post(
+            "/api/channels",
+            json={
+                "name": "飞书",
+                "type": "feishu",
+                "config": {"webhook_url": "https://example.com/hook"},
+                "enabled": True,
+            },
+        )
+        assert channel.status_code == 201, channel.text
+        channel_id = channel.json()["id"]
+        portfolio_id = source.get("/api/portfolios").json()["items"][0]["id"]
+        source.put(
+            f"/api/portfolios/{portfolio_id}", json={"report_subscribed": True}
+        )
+        configured = source.put(
+            f"/api/portfolios/{portfolio_id}/subscription",
+            json={
+                "push_enabled": True,
+                "channel_ids": [channel_id],
+                "frequency_days": 7,
+            },
+        )
+        assert configured.status_code == 200, configured.text
+
+        exported = source.post(
+            "/api/transfer/export",
+            json={
+                "modules": ["portfolios"],
+                "include_credentials": True,
+                "password": "transfer-password",
+            },
+        )
+        assert exported.status_code == 200, exported.text
+        imported = target.post(
+            "/api/transfer/import",
+            data={
+                "password": "transfer-password",
+                "modules": json.dumps(["portfolios"]),
+            },
+            files={
+                "file": (
+                    "CrazyGame.crazygame",
+                    exported.content,
+                    "application/octet-stream",
+                )
+            },
+        )
+        assert imported.status_code == 200, imported.text
+
+        portfolios = target.get("/api/portfolios").json()["items"]
+        assert len(portfolios) == 1
+        subscription = portfolios[0]["subscription"]
+        assert subscription["push_enabled"] is True
+        assert subscription["frequency_days"] == 7
+        assert len(subscription["channel_ids"]) == 1
+        channels = target.get("/api/channels").json()["items"]
+        assert [item["name"] for item in channels] == ["飞书"]
+    finally:
+        source.__exit__(None, None, None)
+        target.__exit__(None, None, None)

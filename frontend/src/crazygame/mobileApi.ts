@@ -122,9 +122,6 @@ const defaultSettings: AppSettings = {
   language: 'zh-CN',
   ai: { base_url: 'https://api.openai.com/v1', api_key: '', model: '', vision_model: '' },
   news: { enabled: true, provider: 'eastmoney', api_key: '' },
-  daily_review_channel_ids: [LOCAL_NOTIFICATION_CHANNEL_ID],
-  daily_review_in_app: true,
-  daily_review_enabled: true,
 }
 
 function emptyState(): MobileState {
@@ -1234,9 +1231,6 @@ export async function mobileApiRequest<T>(
     }
     if (method === 'DELETE') {
       state.channels = state.channels.filter((item) => item.id !== channel.id)
-      state.settings.daily_review_channel_ids = state.settings.daily_review_channel_ids.filter(
-        (id) => id !== channel.id
-      )
       saveState(state)
       return { ok: true } as T
     }
