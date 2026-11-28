@@ -186,7 +186,7 @@ export default function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${bannerDismissed ? '' : 'has-banner'}`.trim()}>
       <AuroraBackground />
       <header className="topbar">
         <NavLink to="/" className="brand">

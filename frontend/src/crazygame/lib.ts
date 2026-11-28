@@ -27,6 +27,7 @@ export function resolveInitialLanguage(stored: string | null): Language {
 }
 
 export const SCOPE_LABELS: Record<string, string> = {
+  '': 'portfolios.scopeUndecided',
   cn: 'market.CN',
   hk: 'market.HK',
   us: 'market.US',

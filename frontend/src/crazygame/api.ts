@@ -200,10 +200,21 @@ export const api = {
     }),
   removePortfolio: (id: number) =>
     request<{ ok: boolean }>(`/portfolios/${id}`, { method: 'DELETE' }),
+  reorderPortfolios: (itemIds: number[]) =>
+    request<{ items: PortfolioSummary[] }>('/portfolios/order', {
+      method: 'PUT',
+      body: JSON.stringify({ item_ids: itemIds }),
+    }),
   addTrade: (
     id: number,
     payload: {
-      instrument_id: number
+      instrument_id?: number
+      instrument?: {
+        symbol: string
+        name: string
+        market: string
+        asset_type: string
+      }
       side: 'buy' | 'sell'
       trade_date: string
       input_mode: 'amount' | 'shares'

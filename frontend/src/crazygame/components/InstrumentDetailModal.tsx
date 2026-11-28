@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { MessageSquare, RefreshCw, Sparkles } from 'lucide-react'
+import { RefreshCw, Sparkles } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 
 import { api } from '../api'
@@ -83,17 +83,11 @@ export function InstrumentDetailModal({
           <div className="ai-detail-actions">
             <Button
               variant="secondary"
-              onClick={() => navigate(`/ai?instrument=${item.instrument_id}&tab=reports`)}
+              data-testid="detail-ask-ai"
+              onClick={() => navigate(`/ai?instrument=${item.instrument_id}`)}
             >
               <Sparkles size={15} />
-              {t('ai.diagnose')}
-            </Button>
-            <Button
-              variant="ghost"
-              onClick={() => navigate(`/ai?instrument=${item.instrument_id}&tab=chat`)}
-            >
-              <MessageSquare size={15} />
-              {t('ai.continueChat')}
+              {t('ai.ask')}
             </Button>
           </div>
           {state === 'ready' ? (

@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '../api'
-import '../i18n'
+import i18n from '../i18n'
 import { PortfoliosPage } from './Portfolios'
 
 vi.mock('../api', () => ({
@@ -13,6 +13,8 @@ vi.mock('../api', () => ({
     portfolioSeries: vi.fn(),
     portfolioReportLatest: vi.fn(),
     updatePortfolio: vi.fn(),
+    removePortfolio: vi.fn(),
+    reorderPortfolios: vi.fn(),
     createPortfolio: vi.fn(),
     addTrade: vi.fn(),
     search: vi.fn(),
@@ -95,6 +97,10 @@ function mockAll(overrides: { detail?: unknown; summary?: unknown } = {}) {
   } as never)
   vi.mocked(api.portfolioReportLatest).mockResolvedValue(null as never)
   vi.mocked(api.updatePortfolio).mockResolvedValue(detail as never)
+  vi.mocked(api.removePortfolio).mockResolvedValue({ ok: true } as never)
+  vi.mocked(api.reorderPortfolios).mockResolvedValue({
+    items: [summary],
+  } as never)
   vi.mocked(api.instrumentSeries).mockResolvedValue({
     points: [
       { date: '2026-11-24', value: 1500 },
@@ -280,10 +286,13 @@ describe('PortfoliosPage', () => {
     fireEvent.click(screen.getByTestId('edit-save'))
 
     await waitFor(() => {
-      expect(api.updatePortfolio).toHaveBeenCalledWith(1, {
-        name: 'Core book',
-        description: 'Long-term bond sleeve',
-      })
+      expect(api.updatePortfolio).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({
+          name: 'Core book',
+          description: 'Long-term bond sleeve',
+        })
+      )
     })
   })
 
@@ -310,6 +319,70 @@ describe('PortfoliosPage', () => {
 
     await waitFor(() => {
       expect(screen.queryByTestId('trade-dialog')).toBeNull()
+    })
+  })
+
+  it('stages a trade without closing the dialog', async () => {
+    mockAll()
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('open-trade'))
+    fireEvent.change(await screen.findByTestId('trade-amount'), {
+      target: { value: '1000' },
+    })
+    fireEvent.click(screen.getByTestId('stage-next'))
+
+    const staged = await screen.findByTestId('staged-trades')
+    expect(staged.textContent).toContain('Moutai')
+    expect(screen.getByTestId('trade-dialog')).toBeTruthy()
+  })
+
+  it('warns before closing with staged trades', async () => {
+    mockAll()
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('open-trade'))
+    fireEvent.change(await screen.findByTestId('trade-amount'), {
+      target: { value: '1000' },
+    })
+    fireEvent.click(screen.getByTestId('stage-next'))
+    fireEvent.click(screen.getByText(i18n.t('common.cancel')))
+
+    await waitFor(() => {
+      expect(screen.getByText(i18n.t('portfolios.pendingCloseTitle'))).toBeTruthy()
+    })
+    expect(screen.getByTestId('trade-dialog')).toBeTruthy()
+  })
+
+  it('submits staged and current entries on confirm', async () => {
+    mockAll()
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('open-trade'))
+    fireEvent.change(await screen.findByTestId('trade-amount'), {
+      target: { value: '1000' },
+    })
+    fireEvent.click(screen.getByTestId('stage-next'))
+    fireEvent.change(await screen.findByTestId('trade-amount'), {
+      target: { value: '500' },
+    })
+    fireEvent.click(screen.getByTestId('trade-submit'))
+
+    await waitFor(() => {
+      expect(api.addTrade).toHaveBeenCalledTimes(2)
+    })
+  })
+
+  it('deletes the portfolio after confirmation', async () => {
+    mockAll()
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('edit-portfolio'))
+    fireEvent.click(screen.getByTestId('delete-portfolio'))
+    fireEvent.click(screen.getByTestId('confirm-delete-portfolio'))
+
+    await waitFor(() => {
+      expect(api.removePortfolio).toHaveBeenCalledWith(1)
     })
   })
 })

@@ -7,13 +7,13 @@ from sqlalchemy.orm import Session
 from src.crazygame import __build_date__, __version__
 from src.crazygame.api.dependencies import get_session
 from src.crazygame.api.serializers import normalize_member_points, watchlist_dict
-from src.crazygame.domain.instruments import canonical_instrument_fields
 from src.crazygame.domain.models import Instrument, WatchlistItem
 from src.crazygame.domain.schemas import WatchlistCreate, WatchlistOrder
 from src.crazygame.services.catalog import (
     InstrumentSearchUnavailable,
     search_instruments,
 )
+from src.crazygame.services.instruments import upsert_instrument
 from src.crazygame.services.ai import resolve_runtime_ai_client
 from src.crazygame.services.ai_image import (
     MAX_IMAGE_BYTES,
@@ -27,32 +27,13 @@ public_router = APIRouter()
 
 def _upsert_instrument(db: Session, payload: WatchlistCreate) -> Instrument:
     """按 symbol、market、asset_type 获取或创建标准化标的。"""
-    market, asset_type, currency, quote_mode = canonical_instrument_fields(
-        payload.symbol,
-        payload.market,
-        payload.asset_type,
-    )
-    instrument = db.scalar(
-        select(Instrument).where(
-            Instrument.symbol == payload.symbol,
-            Instrument.market == market,
-            Instrument.asset_type == asset_type,
-        )
-    )
-    if instrument:
-        instrument.name = payload.name
-        return instrument
-    instrument = Instrument(
+    return upsert_instrument(
+        db,
         symbol=payload.symbol,
         name=payload.name,
-        market=market,
-        asset_type=asset_type,
-        currency=currency,
-        quote_mode=quote_mode,
+        market=payload.market,
+        asset_type=payload.asset_type,
     )
-    db.add(instrument)
-    db.flush()
-    return instrument
 
 
 @public_router.get("/health")
@@ -198,14 +179,16 @@ def watchlist_quotes(
 def reorder_watchlist(payload: WatchlistOrder, db: Session = Depends(get_session)):
     """持久化自选卡片顺序，并保留未参与本次拖拽项目的相对位置。
 
-    前端通常只提交当前市场 tab 中可见的卡片。实现会把这些卡片依次放回它们
-    原本占据的排序槽位，因此 A 股、港股、美股等不同 tab 的排序互不干扰。
+    前端拖拽的是某个分组（例如仅 A 股）；实现会把这些卡片依次放回它们原本
+    在全局顺序中占据的槽位，再统一重排，因此其它分组互不干扰。
     """
-    rows = db.scalars(
-        select(WatchlistItem)
-        .where(WatchlistItem.kind == payload.kind)
-        .order_by(WatchlistItem.sort_order.asc(), WatchlistItem.id.asc())
-    ).all()
+    rows = list(
+        db.scalars(
+            select(WatchlistItem).order_by(
+                WatchlistItem.sort_order.asc(), WatchlistItem.id.asc()
+            )
+        ).all()
+    )
     rows_by_id = {row.id: row for row in rows}
     missing = [item_id for item_id in payload.item_ids if item_id not in rows_by_id]
     if missing:
@@ -213,11 +196,16 @@ def reorder_watchlist(payload: WatchlistOrder, db: Session = Depends(get_session
             404,
             f"{payload.kind} watchlist items not found: {missing}",
         )
+    if len(set(payload.item_ids)) != len(payload.item_ids):
+        raise HTTPException(422, "duplicate watchlist items")
 
-    slots = [index for index, row in enumerate(rows) if row.id in payload.item_ids]
-    reordered = [rows_by_id[item_id] for item_id in payload.item_ids]
-    for slot, row in zip(slots, reordered):
-        rows[slot] = row
+    positions = [index for index, row in enumerate(rows) if row.kind == payload.kind]
+    kind_rows = [rows[index] for index in positions]
+    slots = [index for index, row in enumerate(kind_rows) if row.id in payload.item_ids]
+    for slot, item_id in zip(slots, payload.item_ids):
+        kind_rows[slot] = rows_by_id[item_id]
+    for position, row in zip(positions, kind_rows):
+        rows[position] = row
     for sort_order, row in enumerate(rows):
         row.sort_order = sort_order
     db.commit()
@@ -235,11 +223,12 @@ def add_watchlist(payload: WatchlistCreate, db: Session = Depends(get_session)):
         )
     )
     if item is None:
-        current = db.scalars(select(WatchlistItem)).all()
+        orders = list(db.scalars(select(WatchlistItem.sort_order)).all())
+        order = min(orders) - 1 if orders else 0
         item = WatchlistItem(
             instrument_id=instrument.id,
             kind=kind,
-            sort_order=len(current),
+            sort_order=order,
         )
         db.add(item)
     db.commit()

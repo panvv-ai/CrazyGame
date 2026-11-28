@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 
 import { aiApi } from '../ai'
 import { api } from '../api'
@@ -25,6 +25,7 @@ interface Bubble {
 
 export function AIPage() {
   const { t } = useTranslation()
+  const [searchParams] = useSearchParams()
   const [configured, setConfigured] = useState<boolean | null>(null)
   const [portfolios, setPortfolios] = useState<PortfolioSummary[]>([])
   const [instruments, setInstruments] = useState<WatchlistItem[]>([])
@@ -51,9 +52,20 @@ export function AIPage() {
         setPortfolios(portfolioPayload.items)
         setInstruments(watchlistPayload.items)
         setSessions(sessionPayload.items)
+        const requested = Number(searchParams.get('instrument') || 0)
+        const requestedItem = watchlistPayload.items.find(
+          (item) => item.instrument_id === requested
+        )
         const firstPortfolio = portfolioPayload.items[0]
         const firstInstrument = watchlistPayload.items[0]
-        if (firstPortfolio) {
+        if (requestedItem) {
+          setContext({
+            kind: 'instrument',
+            id: requestedItem.instrument_id,
+            name: requestedItem.name,
+            symbol: requestedItem.symbol,
+          })
+        } else if (firstPortfolio) {
           setContext({
             kind: 'portfolio',
             id: firstPortfolio.id,

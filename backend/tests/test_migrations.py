@@ -253,3 +253,40 @@ def test_transfer_roundtrip_portfolios(tmp_path: Path):
     with other.app.state.session_factory() as db:
         assert db.execute(text("SELECT COUNT(*) FROM portfolios")).scalar() == 1
         assert db.execute(text("SELECT COUNT(*) FROM portfolio_trades")).scalar() == 1
+
+
+def test_watchlist_order_migration_sorts_newest_first(tmp_path: Path):
+    from src.crazygame.core.migrations import normalize_watchlist_order
+
+    client = make_client(tmp_path)
+    cn_id, us_id = seed_instruments(client)
+    with client.app.state.session_factory() as db:
+        db.execute(
+            text(
+                "INSERT INTO watchlist_items "
+                "(instrument_id, kind, sort_order, created_at) "
+                "VALUES (:instrument_id, 'stock', 0, '2026-11-01 00:00:00')"
+            ),
+            {"instrument_id": cn_id},
+        )
+        db.execute(
+            text(
+                "INSERT INTO watchlist_items "
+                "(instrument_id, kind, sort_order, created_at) "
+                "VALUES (:instrument_id, 'stock', 1, '2026-11-20 00:00:00')"
+            ),
+            {"instrument_id": us_id},
+        )
+        db.commit()
+
+    engine = client.app.state.session_factory.kw["bind"]
+    with engine.begin() as connection:
+        connection.execute(
+            text("DELETE FROM app_settings WHERE key = 'watchlist_order_v2'")
+        )
+        normalize_watchlist_order(connection)
+    with engine.begin() as connection:
+        normalize_watchlist_order(connection)
+
+    items = client.get("/api/watchlist").json()["items"]
+    assert [item["symbol"] for item in items] == ["AAPL", "600519"]

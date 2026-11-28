@@ -255,7 +255,7 @@ export interface AISseEvent {
   [key: string]: unknown
 }
 
-export type PortfolioScope = 'cn' | 'hk' | 'us' | 'fund_open_end'
+export type PortfolioScope = '' | 'cn' | 'hk' | 'us' | 'fund_open_end'
 
 export interface PortfolioSummary {
   id: number

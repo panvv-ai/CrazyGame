@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
+import {
+  ArrowLeftRight,
+  Check,
+  ChevronDown,
+  Pencil,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react'
 
 import { api } from '../api'
 import { DateField } from '../components/DateField'
@@ -10,6 +19,7 @@ import { ScopeTag } from '../components/ScopeTag'
 import { Button, PageHeader } from '../components/ui'
 import { SCOPE_LABELS, changeClass, formatMoney, formatPercent, type Language } from '../lib'
 import type {
+  Instrument,
   PortfolioDetail,
   PortfolioReport,
   PortfolioScope,
@@ -17,8 +27,6 @@ import type {
   PortfolioTrade,
   WatchlistItem,
 } from '../types'
-
-const SCOPE_OPTIONS: PortfolioScope[] = ['cn', 'hk', 'us', 'fund_open_end']
 
 function scopeOf(item: { market: string; asset_type: string }): PortfolioScope {
   if (item.asset_type === 'open_end_fund') return 'fund_open_end'
@@ -31,6 +39,26 @@ function optionTagKey(option: { market: string; asset_type: string }) {
   return option.asset_type === 'listed_etf'
     ? 'asset.listed_etf'
     : 'asset.open_end_fund'
+}
+
+interface PickerInstrument {
+  id?: number
+  symbol: string
+  name: string
+  market: string
+  asset_type: string
+  quantity: number
+}
+
+interface StagedTrade {
+  key: string
+  instrument: PickerInstrument
+  side: 'buy' | 'sell'
+  mode: 'amount' | 'shares'
+  amount: string
+  shares: string
+  price: number | null
+  date: string
 }
 
 function Chart({ points }: { points: Array<{ date: string; value: number }> }) {
@@ -74,23 +102,31 @@ export function PortfoliosPage() {
   const [error, setError] = useState('')
 
   const [tradeOpen, setTradeOpen] = useState(false)
-  const [tradeInstrument, setTradeInstrument] = useState<number | null>(null)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [pickerQuery, setPickerQuery] = useState('')
+  const [remoteResults, setRemoteResults] = useState<Instrument[]>([])
+  const [selected, setSelected] = useState<PickerInstrument | null>(null)
   const [tradeSide, setTradeSide] = useState<'buy' | 'sell'>('buy')
   const [tradeMode, setTradeMode] = useState<'amount' | 'shares'>('amount')
   const [tradeAmount, setTradeAmount] = useState('')
   const [tradeShares, setTradeShares] = useState('')
   const [tradePrice, setTradePrice] = useState<number | null>(null)
+  const [staged, setStaged] = useState<StagedTrade[]>([])
+  const [submitting, setSubmitting] = useState(false)
+  const [closeGuard, setCloseGuard] = useState(false)
   const [newOpen, setNewOpen] = useState(false)
   const [newName, setNewName] = useState('')
+  const [newDescription, setNewDescription] = useState('')
   const [newCapital, setNewCapital] = useState('')
-  const [newScope, setNewScope] = useState<PortfolioScope>('cn')
   const [editOpen, setEditOpen] = useState(false)
   const [editName, setEditName] = useState('')
   const [editDescription, setEditDescription] = useState('')
+  const [editCapital, setEditCapital] = useState('')
+  const [deleteGuard, setDeleteGuard] = useState(false)
   const [tradeDate, setTradeDate] = useState(
     new Date().toISOString().slice(0, 10)
   )
-  const [pickerOpen, setPickerOpen] = useState(false)
+  const [railDrag, setRailDrag] = useState<number | null>(null)
 
   useEffect(() => {
     let active = true
@@ -161,6 +197,41 @@ export function PortfoliosPage() {
     }
   }, [selectedId])
 
+  useEffect(() => {
+    if (!pickerOpen) return
+    const trimmed = pickerQuery.trim()
+    if (!trimmed) {
+      setRemoteResults([])
+      return
+    }
+    let active = true
+    const timer = window.setTimeout(() => {
+      api
+        .search(trimmed)
+        .then((payload) => {
+          if (active) setRemoteResults(payload.items)
+        })
+        .catch(() => {
+          if (active) setRemoteResults([])
+        })
+    }, 300)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [pickerQuery, pickerOpen])
+
+  useEffect(() => {
+    if (!pickerOpen) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      setPickerOpen(false)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [pickerOpen])
+
   function select(id: number) {
     setSelectedId(id)
     setSearchParams({ id: String(id) }, { replace: true })
@@ -192,130 +263,75 @@ export function PortfoliosPage() {
     }
   }
 
-  const tradeOptions = useMemo(() => {
-    const seen = new Set<number>()
-    const options: Array<{
-      id: number
-      name: string
-      symbol: string
-      market: string
-      asset_type: string
-      quantity: number
-    }> = []
+  const hasTrades = (detail?.trades.length ?? 0) > 0
+  const fixedScope = hasTrades && detail ? detail.scope : null
+
+  const heldOptions = useMemo<PickerInstrument[]>(() => {
+    const seen = new Set<string>()
+    const options: PickerInstrument[] = []
     for (const position of detail?.positions ?? []) {
-      if (seen.has(position.instrument_id)) continue
-      seen.add(position.instrument_id)
+      const key = `${position.market}:${position.symbol}`
+      if (seen.has(key)) continue
+      seen.add(key)
       options.push({
         id: position.instrument_id,
-        name: position.name,
         symbol: position.symbol,
+        name: position.name,
         market: position.market,
         asset_type: position.asset_type,
         quantity: position.quantity,
       })
     }
-    const scope = detail?.scope
-    for (const item of watchlist) {
-      if (!scope || scopeOf(item) !== scope) continue
-      if (seen.has(item.instrument_id)) continue
-      seen.add(item.instrument_id)
-      options.push({
+    return options
+  }, [detail])
+
+  const watchOptions = useMemo<PickerInstrument[]>(() => {
+    const held = new Set(heldOptions.map((option) => `${option.market}:${option.symbol}`))
+    return watchlist
+      .filter((item) => !held.has(`${item.market}:${item.symbol}`))
+      .filter((item) => !fixedScope || scopeOf(item) === fixedScope)
+      .map((item) => ({
         id: item.instrument_id,
-        name: item.name,
         symbol: item.symbol,
+        name: item.name,
         market: item.market,
         asset_type: item.asset_type,
         quantity: 0,
-      })
-    }
-    return options
-  }, [detail, watchlist])
+      }))
+  }, [watchlist, heldOptions, fixedScope])
 
-  const selectedOption = tradeOptions.find(
-    (option) => option.id === tradeInstrument
-  )
-  const positionQuantity = detail?.positions.find(
-    (position) => position.instrument_id === tradeInstrument
-  )?.quantity ?? 0
-  const displayPrice =
-    tradePrice ?? detail?.positions.find((p) => p.instrument_id === tradeInstrument)?.current_price ?? null
+  const searchOptions = useMemo<PickerInstrument[]>(() => {
+    const known = new Set(
+      [...heldOptions, ...watchOptions].map((option) => `${option.market}:${option.symbol}`)
+    )
+    return remoteResults
+      .filter((item) => !known.has(`${item.market}:${item.symbol}`))
+      .filter((item) => !fixedScope || scopeOf(item) === fixedScope)
+      .map((item) => ({
+        symbol: item.symbol,
+        name: item.name,
+        market: item.market,
+        asset_type: item.asset_type,
+        quantity: 0,
+      }))
+  }, [remoteResults, heldOptions, watchOptions, fixedScope])
+
+  function filterOptions(options: PickerInstrument[]) {
+    const query = pickerQuery.trim().toLowerCase()
+    if (!query) return options
+    return options.filter(
+      (option) =>
+        option.name.toLowerCase().includes(query) ||
+        option.symbol.toLowerCase().includes(query)
+    )
+  }
+
   const shareUnit =
-    selectedOption?.asset_type === 'open_end_fund'
-      ? t('portfolios.unitFund')
-      : t('portfolios.unitStock')
-  const unitOf = (option?: { asset_type?: string }) =>
-    option?.asset_type === 'open_end_fund'
+    selected?.asset_type === 'open_end_fund'
       ? t('portfolios.unitFund')
       : t('portfolios.unitStock')
 
-  async function createPortfolio() {
-    const name = newName.trim()
-    if (!name) return
-    try {
-      const created = await api.createPortfolio({
-        name,
-        description: '',
-        scope: newScope,
-        capital: newCapital ? Number(newCapital) : null,
-        instrument_ids: [],
-      })
-      const payload = await api.portfolios()
-      setItems(payload.items)
-      setSelectedId(created.id)
-      setSearchParams({ id: String(created.id) }, { replace: true })
-      setNewOpen(false)
-      setNewName('')
-      setNewCapital('')
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t('common.unknownError'))
-    }
-  }
-
-  function openEdit() {
-    if (!detail) return
-    setEditName(detail.name)
-    setEditDescription(detail.description)
-    setEditOpen(true)
-  }
-
-  async function saveEdit() {
-    if (!detail) return
-    const name = editName.trim()
-    if (!name) return
-    try {
-      await api.updatePortfolio(detail.id, {
-        name,
-        description: editDescription,
-      })
-      setEditOpen(false)
-      await refreshDetail()
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t('common.unknownError'))
-    }
-  }
-
-  async function openTrade() {
-    if (!detail) return
-    const first = tradeOptions[0]?.id ?? null
-    setTradeInstrument(first)
-    setTradeOpen(true)
-    setPickerOpen(false)
-    setTradeSide('buy')
-    setTradeMode('amount')
-    setTradeAmount('')
-    setTradeShares('')
-    if (first != null) await loadPrice(first)
-  }
-
-  async function loadPrice(instrumentId: number) {
-    try {
-      const payload = await api.instrumentSeries(instrumentId, 7)
-      const last = payload.points[payload.points.length - 1]
-      setTradePrice(last ? last.value : null)
-    } catch {
-      setTradePrice(null)
-    }
-  }
+  const displayPrice = tradePrice
 
   const previewQuantity = useMemo(() => {
     if (tradeMode === 'shares') {
@@ -341,38 +357,229 @@ export function PortfoliosPage() {
       ? tradeAmountValue <= detail.cash
       : null
   const sellExceeds =
-    tradeSide === 'sell' && previewQuantity != null
-      ? previewQuantity > positionQuantity + 1e-9
+    tradeSide === 'sell' && previewQuantity != null && selected
+      ? previewQuantity > (selected.quantity || 0) + 1e-9
       : null
 
-  useEffect(() => {
-    if (!pickerOpen) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.stopPropagation()
-      setPickerOpen(false)
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [pickerOpen])
-
-  async function submitTrade() {
-    if (!detail || tradeInstrument == null) return
-    try {
-      await api.addTrade(detail.id, {
-        instrument_id: tradeInstrument,
-        side: tradeSide,
-        trade_date: tradeDate,
-        input_mode: tradeMode,
-        amount: tradeMode === 'amount' ? Number(tradeAmount) : undefined,
-        quantity: tradeMode === 'shares' ? Number(tradeShares) : undefined,
+  function loadPrice(instrument: PickerInstrument) {
+    setTradePrice(null)
+    if (instrument.id == null) return
+    api
+      .instrumentSeries(instrument.id, 7)
+      .then((payload) => {
+        const last = payload.points[payload.points.length - 1]
+        setTradePrice(last ? last.value : null)
       })
+      .catch(() => setTradePrice(null))
+  }
+
+  function pickInstrument(instrument: PickerInstrument) {
+    setSelected(instrument)
+    setPickerOpen(false)
+    setPickerQuery('')
+    setRemoteResults([])
+    loadPrice(instrument)
+  }
+
+  function resetTradeForm() {
+    setTradeSide('buy')
+    setTradeMode('amount')
+    setTradeAmount('')
+    setTradeShares('')
+    setTradeDate(new Date().toISOString().slice(0, 10))
+  }
+
+  function openTrade() {
+    if (!detail) return
+    const first = heldOptions[0] ?? watchOptions[0] ?? null
+    setSelected(first)
+    setTradePrice(null)
+    if (first) loadPrice(first)
+    resetTradeForm()
+    setStaged([])
+    setPickerOpen(false)
+    setPickerQuery('')
+    setRemoteResults([])
+    setTradeOpen(true)
+  }
+
+  function currentDraft(): Omit<StagedTrade, 'key'> | null {
+    if (!selected) return null
+    if (tradeMode === 'amount') {
+      const amount = Number(tradeAmount)
+      if (!Number.isFinite(amount) || amount <= 0) return null
+    } else {
+      const shares = Number(tradeShares)
+      if (!Number.isFinite(shares) || shares <= 0) return null
+    }
+    return {
+      instrument: selected,
+      side: tradeSide,
+      mode: tradeMode,
+      amount: tradeAmount,
+      shares: tradeShares,
+      price: tradePrice,
+      date: tradeDate,
+    }
+  }
+
+  function stageCurrent() {
+    const draft = currentDraft()
+    if (!draft) {
+      setError(t('portfolios.stageEmpty'))
+      return
+    }
+    setStaged((current) => [
+      ...current,
+      { ...draft, key: `${Date.now()}-${current.length}` },
+    ])
+    setError('')
+    setTradeAmount('')
+    setTradeShares('')
+    setPickerOpen(true)
+    setPickerQuery('')
+  }
+
+  function requestCloseTrade() {
+    if (closeGuard) return
+    if (staged.length) {
+      setCloseGuard(true)
+      return
+    }
+    setTradeOpen(false)
+  }
+
+  async function submitAll() {
+    if (!detail || submitting) return
+    const drafts = [...staged]
+    const current = currentDraft()
+    if (current) drafts.push({ ...current, key: 'current' })
+    if (!drafts.length) {
+      setError(t('portfolios.stageEmpty'))
+      return
+    }
+    setSubmitting(true)
+    let submitted = 0
+    try {
+      for (const draft of drafts) {
+        await api.addTrade(detail.id, {
+          ...(draft.instrument.id != null
+            ? { instrument_id: draft.instrument.id }
+            : {
+                instrument: {
+                  symbol: draft.instrument.symbol,
+                  name: draft.instrument.name,
+                  market: draft.instrument.market,
+                  asset_type: draft.instrument.asset_type,
+                },
+              }),
+          side: draft.side,
+          trade_date: draft.date,
+          input_mode: draft.mode,
+          amount: draft.mode === 'amount' ? Number(draft.amount) : undefined,
+          quantity: draft.mode === 'shares' ? Number(draft.shares) : undefined,
+        })
+        submitted += 1
+      }
+      setStaged([])
       setTradeOpen(false)
+      resetTradeForm()
+      await refreshDetail()
+    } catch (reason) {
+      setStaged(drafts.slice(submitted).map((draft, index) => ({ ...draft, key: `left-${index}` })))
+      setError(reason instanceof Error ? reason.message : t('common.unknownError'))
+      await refreshDetail()
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function createPortfolio() {
+    const name = newName.trim()
+    if (!name) return
+    try {
+      const created = await api.createPortfolio({
+        name,
+        description: newDescription.trim().slice(0, 50),
+        capital: newCapital ? Number(newCapital) : null,
+        instrument_ids: [],
+      })
+      const payload = await api.portfolios()
+      setItems(payload.items)
+      setSelectedId(created.id)
+      setSearchParams({ id: String(created.id) }, { replace: true })
+      setNewOpen(false)
+      setNewName('')
+      setNewDescription('')
+      setNewCapital('')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('common.unknownError'))
+    }
+  }
+
+  function openEdit() {
+    if (!detail) return
+    setEditName(detail.name)
+    setEditDescription(detail.description)
+    setEditCapital(detail.capital != null ? String(detail.capital) : '')
+    setEditOpen(true)
+  }
+
+  async function saveEdit() {
+    if (!detail) return
+    const name = editName.trim()
+    if (!name) return
+    try {
+      await api.updatePortfolio(detail.id, {
+        name,
+        description: editDescription.trim().slice(0, 50),
+        capital: editCapital ? Number(editCapital) : null,
+      })
+      setEditOpen(false)
       await refreshDetail()
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : t('common.unknownError'))
     }
   }
+
+  async function deletePortfolio() {
+    if (!detail) return
+    const target = detail
+    try {
+      await api.removePortfolio(target.id)
+      setDeleteGuard(false)
+      setEditOpen(false)
+      const payload = await api.portfolios()
+      setItems(payload.items)
+      const next = payload.items[0]?.id ?? null
+      setSelectedId(next)
+      if (next != null) setSearchParams({ id: String(next) }, { replace: true })
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('common.unknownError'))
+    }
+  }
+
+  async function dropRail(targetId: number) {
+    const dragged = railDrag
+    setRailDrag(null)
+    if (dragged == null || dragged === targetId) return
+    const ids = items.map((item) => item.id)
+    const from = ids.indexOf(dragged)
+    const to = ids.indexOf(targetId)
+    if (from < 0 || to < 0) return
+    ids.splice(to, 0, ids.splice(from, 1)[0])
+    const byId = new Map(items.map((item) => [item.id, item]))
+    setItems(ids.map((id) => byId.get(id) as PortfolioSummary))
+    try {
+      const payload = await api.reorderPortfolios(ids)
+      setItems(payload.items)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('common.unknownError'))
+      api.portfolios().then((payload) => setItems(payload.items)).catch(() => undefined)
+    }
+  }
+
+  const detailScopeLabel = detail ? t(SCOPE_LABELS[detail.scope]) : ''
 
   return (
     <>
@@ -403,8 +610,18 @@ export function PortfoliosPage() {
             <button
               type="button"
               key={item.id}
-              className={`pf-item ${item.id === selectedId ? 'is-on' : ''}`}
+              className={`pf-item ${item.id === selectedId ? 'is-on' : ''} ${
+                railDrag === item.id ? 'is-dragging' : ''
+              }`}
               data-testid="portfolio-rail-item"
+              draggable
+              onDragStart={() => setRailDrag(item.id)}
+              onDragEnd={() => setRailDrag(null)}
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => {
+                event.preventDefault()
+                void dropRail(item.id)
+              }}
               onClick={() => select(item.id)}
             >
               <span className="pf-item-line">
@@ -433,10 +650,11 @@ export function PortfoliosPage() {
             <>
               <section className="glass-panel pf-head">
                 <div className="pf-head-main">
-                  <h2>{detail.name}</h2>
-                  <p>
-                    {detail.description || t('portfolios.subtitle')}
-                  </p>
+                  <div className="pf-title">
+                    <h2>{detail.name}</h2>
+                    <ScopeTag scope={detail.scope} />
+                  </div>
+                  <p>{detail.description || t('portfolios.subtitle')}</p>
                 </div>
                 <div className="pf-head-actions">
                   <label className="pf-switch">
@@ -449,16 +667,24 @@ export function PortfoliosPage() {
                     <span className="pf-switch-track" />
                     {t('portfolios.subscribe')}
                   </label>
-                  <Button variant="secondary" onClick={() => void openTrade()}>
-                    <span data-testid="open-trade">{t('portfolios.trade')}</span>
-                  </Button>
-                  <Button
-                    variant="secondary"
+                  <button
+                    type="button"
+                    className="button button-secondary pf-edit-action"
                     data-testid="edit-portfolio"
                     onClick={openEdit}
                   >
+                    <Pencil size={14} />
                     {t('common.edit')}
-                  </Button>
+                  </button>
+                  <button
+                    type="button"
+                    className="button pf-trade-action"
+                    data-testid="open-trade"
+                    onClick={() => openTrade()}
+                  >
+                    <ArrowLeftRight size={14} />
+                    {t('portfolios.trade')}
+                  </button>
                 </div>
               </section>
 
@@ -617,84 +843,85 @@ export function PortfoliosPage() {
 
       <Dialog open={newOpen} onClose={() => setNewOpen(false)}>
         <div className="pf-dialog">
-            <header className="pf-dialog-head">
-              <div>
-                <h2>{t('portfolios.newPortfolio')}</h2>
-                <p>{t('portfolios.newHint')}</p>
-              </div>
+          <header className="pf-dialog-head">
+            <div>
+              <h2>{t('portfolios.newPortfolio')}</h2>
+              <p>{t('portfolios.newHint')}</p>
+            </div>
+            <button
+              type="button"
+              className="pf-dialog-close"
+              aria-label={t('common.close')}
+              onClick={() => setNewOpen(false)}
+            >
+              ✕
+            </button>
+          </header>
+          <div className="pf-dialog-body">
+            <div className="pf-field">
+              <label htmlFor="portfolio-name">{t('portfolios.nameLabel')}</label>
+              <input
+                id="portfolio-name"
+                data-testid="portfolio-name"
+                value={newName}
+                onChange={(event) => setNewName(event.target.value)}
+              />
+            </div>
+            <div className="pf-field">
+              <label htmlFor="portfolio-description">
+                {t('portfolios.createDescription')}
+              </label>
+              <textarea
+                id="portfolio-description"
+                data-testid="portfolio-description"
+                rows={2}
+                maxLength={50}
+                value={newDescription}
+                onChange={(event) => setNewDescription(event.target.value)}
+              />
+            </div>
+            <div className="pf-field">
+              <label htmlFor="portfolio-capital">
+                {t('portfolios.capitalLabel')}
+              </label>
+              <input
+                id="portfolio-capital"
+                data-testid="portfolio-capital"
+                inputMode="decimal"
+                value={newCapital}
+                onChange={(event) => setNewCapital(event.target.value)}
+              />
+            </div>
+            <p className="pf-dialog-note">{t('portfolios.scopeFromFirstTrade')}</p>
+          </div>
+          <footer className="pf-dialog-foot">
+            <div className="pf-dialog-actions">
               <button
                 type="button"
-                className="pf-dialog-close"
-                aria-label={t('common.close')}
+                className="button button-secondary"
                 onClick={() => setNewOpen(false)}
               >
-                ✕
+                {t('common.cancel')}
               </button>
-            </header>
-            <div className="pf-dialog-body">
-              <div className="pf-field">
-                <label htmlFor="portfolio-name">{t('portfolios.nameLabel')}</label>
-                <input
-                  id="portfolio-name"
-                  data-testid="portfolio-name"
-                  value={newName}
-                  onChange={(event) => setNewName(event.target.value)}
-                />
-              </div>
-              <div className="pf-field">
-                <label htmlFor="portfolio-capital">
-                  {t('portfolios.capitalLabel')}
-                </label>
-                <input
-                  id="portfolio-capital"
-                  data-testid="portfolio-capital"
-                  inputMode="decimal"
-                  value={newCapital}
-                  onChange={(event) => setNewCapital(event.target.value)}
-                />
-              </div>
-              <div className="pf-field">
-                <label htmlFor="portfolio-scope">
-                  {t('portfolios.scopeLabel')}
-                </label>
-                <select
-                  id="portfolio-scope"
-                  value={newScope}
-                  onChange={(event) =>
-                    setNewScope(event.target.value as PortfolioScope)
-                  }
-                >
-                  {SCOPE_OPTIONS.map((scope) => (
-                    <option key={scope} value={scope}>
-                      {t(SCOPE_LABELS[scope])}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <button
+                type="button"
+                className="button button-primary"
+                data-testid="portfolio-save"
+                onClick={() => void createPortfolio()}
+              >
+                {t('common.save')}
+              </button>
             </div>
-            <footer className="pf-dialog-foot">
-              <div className="pf-dialog-actions">
-                <button
-                  type="button"
-                  className="button button-secondary"
-                  onClick={() => setNewOpen(false)}
-                >
-                  {t('common.cancel')}
-                </button>
-                <button
-                  type="button"
-                  className="button button-primary"
-                  data-testid="portfolio-save"
-                  onClick={() => void createPortfolio()}
-                >
-                  {t('common.save')}
-                </button>
-              </div>
-            </footer>
-          </div>
+          </footer>
+        </div>
       </Dialog>
 
-      <Dialog open={editOpen} onClose={() => setEditOpen(false)}>
+      <Dialog
+        open={editOpen}
+        onClose={() => {
+          if (!deleteGuard) setEditOpen(false)
+        }}
+      >
         {detail ? (
           <div className="pf-dialog">
             <header className="pf-dialog-head">
@@ -723,16 +950,38 @@ export function PortfoliosPage() {
               </div>
               <div className="pf-field">
                 <label htmlFor="edit-description">
-                  {t('portfolios.descriptionLabel')}
+                  {t('portfolios.createDescription')}
                 </label>
                 <textarea
                   id="edit-description"
                   data-testid="edit-description"
-                  rows={3}
+                  rows={2}
+                  maxLength={50}
                   value={editDescription}
                   onChange={(event) => setEditDescription(event.target.value)}
                 />
               </div>
+              <div className="pf-field">
+                <label htmlFor="edit-capital">
+                  {t('portfolios.capitalLabel')}
+                </label>
+                <input
+                  id="edit-capital"
+                  data-testid="edit-capital"
+                  inputMode="decimal"
+                  value={editCapital}
+                  onChange={(event) => setEditCapital(event.target.value)}
+                />
+              </div>
+              <button
+                type="button"
+                className="pf-delete-action"
+                data-testid="delete-portfolio"
+                onClick={() => setDeleteGuard(true)}
+              >
+                <Trash2 size={14} />
+                {t('portfolios.deleteConfirm')}
+              </button>
             </div>
             <footer className="pf-dialog-foot">
               <div className="pf-dialog-actions">
@@ -752,14 +1001,44 @@ export function PortfoliosPage() {
         ) : null}
       </Dialog>
 
-      <Dialog open={tradeOpen} onClose={() => setTradeOpen(false)}>
+      <Dialog open={deleteGuard} onClose={() => setDeleteGuard(false)}>
+        <div className="pf-dialog confirm-dialog">
+          <header className="pf-dialog-head">
+            <div>
+              <h2>{t('portfolios.deleteTitle')}</h2>
+              <p>{t('portfolios.deleteBody', { name: detail?.name ?? '' })}</p>
+            </div>
+          </header>
+          <footer className="pf-dialog-foot">
+            <div className="pf-dialog-actions">
+              <button
+                type="button"
+                className="button button-secondary"
+                onClick={() => setDeleteGuard(false)}
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                className="button button-danger"
+                data-testid="confirm-delete-portfolio"
+                onClick={() => void deletePortfolio()}
+              >
+                {t('portfolios.deleteConfirm')}
+              </button>
+            </div>
+          </footer>
+        </div>
+      </Dialog>
+
+      <Dialog open={tradeOpen} onClose={requestCloseTrade}>
         {detail ? (
           <div className="pf-dialog" data-testid="trade-dialog">
             <header className="pf-dialog-head">
               <div>
                 <h2>{t('portfolios.trade')}</h2>
                 <p>
-                  <b>{detail.name}</b> · {t(SCOPE_LABELS[detail.scope])} ·{' '}
+                  <b>{detail.name}</b> · {detailScopeLabel} ·{' '}
                   {t('portfolios.tradePriceHint')}
                 </p>
               </div>
@@ -767,7 +1046,7 @@ export function PortfoliosPage() {
                 type="button"
                 className="pf-dialog-close"
                 aria-label={t('common.close')}
-                onClick={() => setTradeOpen(false)}
+                onClick={requestCloseTrade}
               >
                 ✕
               </button>
@@ -786,17 +1065,16 @@ export function PortfoliosPage() {
                     onClick={() => setPickerOpen((open) => !open)}
                   >
                     <span className="who">
-                      <strong>{selectedOption?.name ?? '--'}</strong>
+                      <strong>{selected?.name ?? '--'}</strong>
                       <small>
-                        {selectedOption?.symbol}
-                        {selectedOption
-                          ? ` · ${t(optionTagKey(selectedOption))} · ${t(
-                              'portfolios.heldLabel',
-                              {
-                                qty: positionQuantity.toFixed(0),
-                                unit: shareUnit,
-                              }
-                            )}`
+                        {selected
+                          ? `${selected.symbol} · ${t(optionTagKey(selected))}` +
+                            (selected.quantity > 0
+                              ? ` · ${t('portfolios.heldLabel', {
+                                  qty: selected.quantity.toFixed(0),
+                                  unit: shareUnit,
+                                })}`
+                              : '')
                           : ''}
                       </small>
                     </span>
@@ -817,43 +1095,84 @@ export function PortfoliosPage() {
                         aria-hidden="true"
                         onClick={() => setPickerOpen(false)}
                       />
-                      <div
-                        className="trade-menu"
-                        role="listbox"
-                        data-testid="trade-instrument-menu"
-                      >
-                        {tradeOptions.map((option) => (
-                          <button
-                            key={option.id}
-                            type="button"
-                            role="option"
-                            aria-selected={option.id === tradeInstrument}
-                            data-testid="trade-instrument-option"
-                            className={`trade-menu-row ${
-                              option.id === tradeInstrument ? 'is-on' : ''
-                            }`}
-                            onClick={() => {
-                              setTradeInstrument(option.id)
-                              setPickerOpen(false)
-                              void loadPrice(option.id)
-                            }}
-                          >
-                            <span className="who">
-                              <strong>{option.name}</strong>
-                              <small>
-                                {option.symbol} · {t(optionTagKey(option))}
-                              </small>
-                            </span>
-                            {option.quantity > 0 ? (
-                              <small className="qty">
-                                {t('portfolios.heldLabel', {
-                                  qty: option.quantity.toFixed(0),
-                                  unit: unitOf(option),
-                                })}
-                              </small>
-                            ) : null}
-                          </button>
-                        ))}
+                      <div className="trade-menu picker-menu" role="listbox">
+                        <label className="picker-search">
+                          <Search size={14} />
+                          <input
+                            data-testid="trade-instrument-search"
+                            placeholder={t('portfolios.pickerSearch')}
+                            value={pickerQuery}
+                            onChange={(event) => setPickerQuery(event.target.value)}
+                            autoFocus
+                          />
+                        </label>
+                        <div className="picker-scroll">
+                          {[
+                            {
+                              label: t('portfolios.pickerHeld'),
+                              options: filterOptions(heldOptions),
+                            },
+                            {
+                              label: t('portfolios.pickerWatchlist'),
+                              options: filterOptions(watchOptions),
+                            },
+                            {
+                              label: t('portfolios.pickerResults'),
+                              options: filterOptions(searchOptions),
+                            },
+                          ]
+                            .filter((group) => group.options.length > 0)
+                            .map((group) => (
+                              <div className="picker-group" key={group.label}>
+                                <span className="picker-group-label">
+                                  {group.label}
+                                </span>
+                                {group.options.map((option) => (
+                                  <button
+                                    key={`${group.label}-${option.market}-${option.symbol}`}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={
+                                      selected?.symbol === option.symbol &&
+                                      selected?.market === option.market
+                                    }
+                                    data-testid="trade-instrument-option"
+                                    className={`trade-menu-row ${
+                                      selected?.symbol === option.symbol &&
+                                      selected?.market === option.market
+                                        ? 'is-on'
+                                        : ''
+                                    }`}
+                                    onClick={() => pickInstrument(option)}
+                                  >
+                                    <span className="who">
+                                      <strong>{option.name}</strong>
+                                      <small>
+                                        {option.symbol} · {t(optionTagKey(option))}
+                                      </small>
+                                    </span>
+                                    {option.quantity > 0 ? (
+                                      <small className="qty">
+                                        {t('portfolios.heldLabel', {
+                                          qty: option.quantity.toFixed(0),
+                                          unit:
+                                            option.asset_type === 'open_end_fund'
+                                              ? t('portfolios.unitFund')
+                                              : t('portfolios.unitStock'),
+                                        })}
+                                      </small>
+                                    ) : null}
+                                  </button>
+                                ))}
+                              </div>
+                            ))}
+                          {pickerQuery &&
+                          filterOptions(heldOptions).length === 0 &&
+                          filterOptions(watchOptions).length === 0 &&
+                          filterOptions(searchOptions).length === 0 ? (
+                            <p className="picker-empty">{t('portfolios.pickerEmpty')}</p>
+                          ) : null}
+                        </div>
                       </div>
                     </>
                   ) : null}
@@ -867,9 +1186,7 @@ export function PortfoliosPage() {
                 <div className="trade-dirs" role="radiogroup">
                   <button
                     type="button"
-                    className={`dir-card ${
-                      tradeSide === 'buy' ? 'is-buy' : ''
-                    }`}
+                    className={`dir-card ${tradeSide === 'buy' ? 'is-buy' : ''}`}
                     aria-checked={tradeSide === 'buy'}
                     role="radio"
                     onClick={() => setTradeSide('buy')}
@@ -882,9 +1199,7 @@ export function PortfoliosPage() {
                   </button>
                   <button
                     type="button"
-                    className={`dir-card ${
-                      tradeSide === 'sell' ? 'is-sell' : ''
-                    }`}
+                    className={`dir-card ${tradeSide === 'sell' ? 'is-sell' : ''}`}
                     aria-checked={tradeSide === 'sell'}
                     role="radio"
                     onClick={() => setTradeSide('sell')}
@@ -900,8 +1215,23 @@ export function PortfoliosPage() {
 
               <div className="pf-dialog-field">
                 <span className="pf-dialog-label">
-                  {t('portfolios.quantityLabel')}
-                  <span className="spacer" />
+                  {t('portfolios.tradeAmountLabel')}
+                </span>
+                <div className="trade-amount is-inline">
+                  <input
+                    data-testid="trade-amount"
+                    inputMode="decimal"
+                    placeholder="0.00"
+                    value={tradeMode === 'amount' ? tradeAmount : tradeShares}
+                    onChange={(event) =>
+                      tradeMode === 'amount'
+                        ? setTradeAmount(event.target.value)
+                        : setTradeShares(event.target.value)
+                    }
+                  />
+                  <span className="unit" data-testid="trade-amount-unit">
+                    {tradeMode === 'amount' ? t('portfolios.unitYuan') : shareUnit}
+                  </span>
                   <span className="segmented" role="group">
                     <button
                       type="button"
@@ -918,38 +1248,14 @@ export function PortfoliosPage() {
                       {t('portfolios.byShares')}
                     </button>
                   </span>
-                </span>
+                </div>
                 {tradeMode === 'amount' ? (
-                  <label className="trade-amount">
-                    <span className="unit">¥</span>
-                    <input
-                      id="trade-amount"
-                      data-testid="trade-amount"
-                      inputMode="decimal"
-                      placeholder="0.00"
-                      value={tradeAmount}
-                      onChange={(event) => setTradeAmount(event.target.value)}
-                    />
-                    <span className="suffix" data-testid="trade-quantity-preview">
-                      {previewQuantity != null
-                        ? `≈ ${previewQuantity.toFixed(2)} ${shareUnit}`
-                        : ''}
-                    </span>
-                  </label>
-                ) : (
-                  <label className="trade-amount">
-                    <span className="unit">#</span>
-                    <input
-                      id="trade-shares"
-                      data-testid="trade-shares"
-                      inputMode="decimal"
-                      placeholder="0.00"
-                      value={tradeShares}
-                      onChange={(event) => setTradeShares(event.target.value)}
-                    />
-                    <span className="suffix">{shareUnit}</span>
-                  </label>
-                )}
+                  <span className="suffix" data-testid="trade-quantity-preview">
+                    {previewQuantity != null
+                      ? `≈ ${previewQuantity.toFixed(2)} ${shareUnit}`
+                      : ''}
+                  </span>
+                ) : null}
               </div>
 
               <div className="pf-dialog-field">
@@ -962,6 +1268,73 @@ export function PortfoliosPage() {
                   testId="trade-date"
                 />
               </div>
+
+              <div className="trade-capital">
+                <span>{t('portfolios.capitalHeading')}</span>
+                <b data-testid="trade-capital">
+                  {detail.capital != null
+                    ? `${formatMoney(detail.capital, detail.currency, language)}`
+                    : t('portfolios.capitalEmpty')}
+                </b>
+                {detail.capital == null ? (
+                  <button
+                    type="button"
+                    className="link-button"
+                    data-testid="fill-capital"
+                    onClick={() => {
+                      setTradeOpen(false)
+                      setStaged([])
+                      openEdit()
+                    }}
+                  >
+                    {t('portfolios.capitalFill')}
+                  </button>
+                ) : null}
+              </div>
+
+              {staged.length ? (
+                <div className="trade-staged" data-testid="staged-trades">
+                  <header>
+                    <span>{t('portfolios.stageTitle')}</span>
+                    <span>{t('portfolios.stageCount', { count: staged.length })}</span>
+                  </header>
+                  {staged.map((draft) => (
+                    <div className="trade-staged-row" key={draft.key}>
+                      <Check size={13} />
+                      <strong>{draft.instrument.name}</strong>
+                      <span>
+                        {t('portfolios.stageLine', {
+                          side: t(
+                            draft.side === 'buy' ? 'portfolios.buy' : 'portfolios.sell'
+                          ),
+                          qty:
+                            draft.mode === 'amount'
+                              ? draft.amount
+                              : draft.shares,
+                          unit:
+                            draft.mode === 'amount'
+                              ? t('portfolios.unitYuan')
+                              : draft.instrument.asset_type === 'open_end_fund'
+                                ? t('portfolios.unitFund')
+                                : t('portfolios.unitStock'),
+                        })}
+                      </span>
+                      <button
+                        type="button"
+                        className="icon-button"
+                        aria-label={t('portfolios.stageRemove')}
+                        onClick={() =>
+                          setStaged((current) =>
+                            current.filter((entry) => entry.key !== draft.key)
+                          )
+                        }
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
 
               <div className="trade-summary">
                 {previewQuantity != null && displayPrice != null ? (
@@ -978,7 +1351,11 @@ export function PortfoliosPage() {
                     })}
                   </span>
                 ) : (
-                  <span className="line">{t('portfolios.fillEmpty')}</span>
+                  <span className="line">
+                    {tradeAmountValue != null
+                      ? t('portfolios.priceUnknown')
+                      : t('portfolios.fillEmpty')}
+                  </span>
                 )}
                 {tradeSide === 'buy' && cashCovers != null ? (
                   <span className={`line ${cashCovers ? 'ok' : 'warn'}`}>
@@ -987,28 +1364,37 @@ export function PortfoliosPage() {
                       : t('portfolios.cashShort')}
                   </span>
                 ) : null}
-                {tradeSide === 'sell' ? (
+                {tradeSide === 'sell' && selected ? (
                   <span className={`line ${sellExceeds ? 'warn' : 'ok'}`}>
                     {sellExceeds
                       ? t('portfolios.sellExceeds', {
-                          qty: positionQuantity.toFixed(2),
+                          qty: selected.quantity.toFixed(2),
                           unit: shareUnit,
                         })
                       : t('portfolios.sellAvailable', {
-                          qty: positionQuantity.toFixed(2),
+                          qty: selected.quantity.toFixed(2),
                           unit: shareUnit,
                         })}
                   </span>
                 ) : null}
               </div>
             </div>
+
             <footer className="pf-dialog-foot">
-              <span className="hint">{t('portfolios.footHint')}</span>
+              <button
+                type="button"
+                className="link-button stage-next"
+                data-testid="stage-next"
+                onClick={stageCurrent}
+              >
+                <ChevronDown size={14} />
+                {t('portfolios.stageNext')}
+              </button>
               <div className="pf-dialog-actions">
                 <button
                   type="button"
                   className="button button-secondary"
-                  onClick={() => setTradeOpen(false)}
+                  onClick={requestCloseTrade}
                 >
                   {t('common.cancel')}
                 </button>
@@ -1016,7 +1402,8 @@ export function PortfoliosPage() {
                   type="button"
                   className="button button-primary"
                   data-testid="trade-submit"
-                  onClick={() => void submitTrade()}
+                  disabled={submitting}
+                  onClick={() => void submitAll()}
                 >
                   {t('portfolios.submitTrade')}
                 </button>
@@ -1024,6 +1411,42 @@ export function PortfoliosPage() {
             </footer>
           </div>
         ) : null}
+      </Dialog>
+
+      <Dialog open={closeGuard} onClose={() => setCloseGuard(false)}>
+        <div className="pf-dialog confirm-dialog">
+          <header className="pf-dialog-head">
+            <div>
+              <h2>{t('portfolios.pendingCloseTitle')}</h2>
+              <p>
+                {t('portfolios.pendingCloseBody', { count: staged.length })}
+              </p>
+            </div>
+          </header>
+          <footer className="pf-dialog-foot">
+            <div className="pf-dialog-actions">
+              <button
+                type="button"
+                className="button button-secondary"
+                onClick={() => setCloseGuard(false)}
+              >
+                {t('portfolios.keepEditing')}
+              </button>
+              <button
+                type="button"
+                className="button button-danger"
+                data-testid="close-anyway"
+                onClick={() => {
+                  setCloseGuard(false)
+                  setStaged([])
+                  setTradeOpen(false)
+                }}
+              >
+                {t('portfolios.closeAnyway')}
+              </button>
+            </div>
+          </footer>
+        </div>
       </Dialog>
     </>
   )

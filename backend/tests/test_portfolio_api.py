@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -286,3 +287,94 @@ def test_detail_reports_market_value_and_cash(tmp_path: Path):
     assert body["total_pnl"] == 20.0
     assert round(body["day_change"], 2) == 20.0
     assert body["positions"][0]["quantity"] == 2.0
+
+
+def test_portfolios_list_newest_first_and_reorder(tmp_path: Path):
+    client = make_client(tmp_path)
+    cn_id, _ = seed_instruments(client)
+    first = client.post(
+        "/api/portfolios",
+        json={"name": "第一个", "instrument_ids": [cn_id]},
+    ).json()["id"]
+    second = client.post(
+        "/api/portfolios",
+        json={"name": "第二个", "instrument_ids": [cn_id]},
+    ).json()["id"]
+
+    names = [item["name"] for item in client.get("/api/portfolios").json()["items"]]
+    assert names == ["第二个", "第一个"]
+
+    response = client.put(
+        "/api/portfolios/order", json={"item_ids": [first, second]}
+    )
+    assert response.status_code == 200, response.text
+    names = [item["name"] for item in response.json()["items"]]
+    assert names == ["第一个", "第二个"]
+
+
+def test_empty_portfolio_adopts_the_first_trade_market(tmp_path: Path):
+    client = make_client(tmp_path)
+    cn_id, us_id = seed_instruments(client)
+    client.app.state.quote_service.points["AAPL"] = [(date(2026, 11, 24), 200.0)]
+    portfolio_id = client.post(
+        "/api/portfolios", json={"name": "待定"}
+    ).json()["id"]
+
+    assert client.get(f"/api/portfolios/{portfolio_id}").json()["scope"] == ""
+
+    response = client.post(
+        f"/api/portfolios/{portfolio_id}/trades",
+        json={
+            "instrument_id": us_id,
+            "side": "buy",
+            "trade_date": "2026-11-24",
+            "input_mode": "amount",
+            "amount": 1000.0,
+        },
+    )
+    assert response.status_code == 201, response.text
+    detail = client.get(f"/api/portfolios/{portfolio_id}").json()
+    assert detail["scope"] == "us"
+    assert detail["currency"] == "USD"
+
+    response = client.post(
+        f"/api/portfolios/{portfolio_id}/trades",
+        json={
+            "instrument_id": cn_id,
+            "side": "buy",
+            "trade_date": "2026-11-24",
+            "input_mode": "amount",
+            "amount": 1000.0,
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "scope_mismatch"
+
+
+def test_trade_accepts_a_new_instrument_payload(tmp_path: Path):
+    client = make_client(tmp_path)
+    client.app.state.quote_service.points["NVDA"] = [(date(2026, 11, 24), 100.0)]
+    portfolio_id = client.post(
+        "/api/portfolios", json={"name": "新标的"}
+    ).json()["id"]
+
+    response = client.post(
+        f"/api/portfolios/{portfolio_id}/trades",
+        json={
+            "instrument": {
+                "symbol": "NVDA",
+                "name": "英伟达",
+                "market": "US",
+                "asset_type": "stock",
+            },
+            "side": "buy",
+            "trade_date": "2026-11-24",
+            "input_mode": "amount",
+            "amount": 500.0,
+        },
+    )
+    assert response.status_code == 201, response.text
+
+    detail = client.get(f"/api/portfolios/{portfolio_id}").json()
+    assert detail["scope"] == "us"
+    assert [position["symbol"] for position in detail["positions"]] == ["NVDA"]

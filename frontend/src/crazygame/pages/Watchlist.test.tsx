@@ -1,10 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '../api'
 import { ToastProvider } from '../components/feedback'
-import '../i18n'
+import i18n from '../i18n'
 import { WatchlistPage } from './Watchlist'
 
 vi.mock('../api', () => ({
@@ -112,6 +112,8 @@ describe('WatchlistPage', () => {
     vi.mocked(api.instrumentSeries).mockResolvedValue({ points: [] } as never)
     vi.mocked(api.search).mockResolvedValue(results as never)
     vi.mocked(api.addWatchlist).mockResolvedValue({} as never)
+    vi.mocked(api.removeWatchlist).mockResolvedValue({ ok: true } as never)
+    vi.mocked(api.reorderWatchlist).mockResolvedValue(watchlist as never)
   })
 
   it('lists mixed markets from a single search', async () => {
@@ -144,5 +146,31 @@ describe('WatchlistPage', () => {
         expect.objectContaining({ symbol: '510300', kind: 'fund' })
       )
     })
+  })
+
+  it('asks before removing a watchlist card', async () => {
+    const { container } = renderPage()
+    const cards = await screen.findAllByTestId('watch-card')
+
+    fireEvent.click(within(cards[0]).getByText(i18n.t('watchlist.removeShort')))
+    fireEvent.click(await screen.findByTestId('confirm-remove'))
+
+    await waitFor(() => {
+      expect(api.removeWatchlist).toHaveBeenCalledWith(1)
+    })
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-testid="watch-card"]')).toHaveLength(2)
+    })
+  })
+
+  it('groups the cards by market on demand', async () => {
+    const { container } = renderPage()
+
+    fireEvent.click(await screen.findByTestId('view-grouped'))
+
+    await waitFor(() => {
+      expect(container.querySelectorAll('.watch-group')).toHaveLength(3)
+    })
+    expect(screen.getAllByTestId('watch-card')).toHaveLength(3)
   })
 })

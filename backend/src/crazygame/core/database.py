@@ -6,7 +6,10 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from src.crazygame.core.config import AppConfig
-from src.crazygame.core.migrations import migrate_legacy_portfolios
+from src.crazygame.core.migrations import (
+    migrate_legacy_portfolios,
+    normalize_watchlist_order,
+)
 from src.crazygame.domain.instruments import is_mainland_listed_fund_code
 
 
@@ -127,4 +130,5 @@ def ensure_schema(engine) -> None:
                 )
 
         migrate_legacy_portfolios(connection)
+        normalize_watchlist_order(connection)
 

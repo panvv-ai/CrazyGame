@@ -3,7 +3,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from src.crazygame.domain.models import Instrument, Portfolio, PortfolioTrade
 from src.crazygame.domain.portfolios import (
@@ -316,15 +316,21 @@ class PortfolioService:
                 raise PortfolioError("mixed_scope") from error
         else:
             resolved = scope or ""
-        if resolved not in CURRENCY_BY_SCOPE:
+        if resolved and resolved not in CURRENCY_BY_SCOPE:
             raise PortfolioError("unsupported_scope")
 
-        order = len(db.scalars(select(Portfolio)).all())
+        order = (
+            max(
+                (row.sort_order for row in db.scalars(select(Portfolio)).all()),
+                default=-1,
+            )
+            + 1
+        )
         portfolio = Portfolio(
             name=name,
             description=description,
             scope=resolved,
-            currency=CURRENCY_BY_SCOPE[resolved],
+            currency=CURRENCY_BY_SCOPE.get(resolved, "CNY"),
             capital=capital,
             sort_order=order,
         )
@@ -349,8 +355,17 @@ class PortfolioService:
         instrument = db.get(Instrument, instrument_id)
         if instrument is None:
             raise PortfolioError("instrument_not_found")
-        if portfolio_scope(instrument.market, instrument.asset_type) != portfolio.scope:
-            raise PortfolioError("scope_mismatch")
+        resolved_scope = portfolio_scope(instrument.market, instrument.asset_type)
+        if resolved_scope != portfolio.scope:
+            existing_trades = db.scalar(
+                select(func.count())
+                .select_from(PortfolioTrade)
+                .where(PortfolioTrade.portfolio_id == portfolio.id)
+            )
+            if existing_trades:
+                raise PortfolioError("scope_mismatch")
+            portfolio.scope = resolved_scope
+            portfolio.currency = CURRENCY_BY_SCOPE[resolved_scope]
 
         try:
             moment = date.fromisoformat(trade_date)

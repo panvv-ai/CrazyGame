@@ -78,6 +78,34 @@ def _insert_trade(
     )
 
 
+def normalize_watchlist_order(connection) -> None:
+    """一次性把自选顺序改为“新加的在最前”，让 sort_order 直接等于展示顺序。"""
+    if not _has_table(connection, "watchlist_items"):
+        return
+    if not _has_table(connection, "app_settings"):
+        return
+    marker = connection.execute(
+        text("SELECT value FROM app_settings WHERE key = 'watchlist_order_v2'")
+    ).first()
+    if marker is not None:
+        return
+    rows = connection.execute(
+        text("SELECT id FROM watchlist_items ORDER BY created_at DESC, id DESC")
+    ).fetchall()
+    for index, (item_id,) in enumerate(rows):
+        connection.execute(
+            text("UPDATE watchlist_items SET sort_order = :order WHERE id = :id"),
+            {"order": index, "id": item_id},
+        )
+    connection.execute(
+        text(
+            "INSERT INTO app_settings (key, value, updated_at) "
+            "VALUES ('watchlist_order_v2', 'true', :updated_at)"
+        ),
+        {"updated_at": _now()},
+    )
+
+
 def migrate_legacy_portfolios(connection) -> None:
     """把旧的持仓与加权组合迁移成组合与流水。
 

@@ -8,6 +8,7 @@ from sqlalchemy import select
 
 from src.crazygame.api.dependencies import get_session
 from src.crazygame.domain.models import Portfolio, PortfolioReport
+from src.crazygame.services.instruments import upsert_instrument
 from src.crazygame.services.portfolio_report import report_dict
 from src.crazygame.services.portfolio_service import PortfolioError, PortfolioService
 
@@ -29,14 +30,26 @@ class PortfolioUpdate(BaseModel):
     report_subscribed: bool | None = None
 
 
+class TradeInstrument(BaseModel):
+    symbol: str
+    name: str = ""
+    market: str
+    asset_type: str = "stock"
+
+
 class TradePayload(BaseModel):
-    instrument_id: int
+    instrument_id: int | None = None
+    instrument: TradeInstrument | None = None
     side: Literal["buy", "sell"]
     trade_date: str
     input_mode: Literal["amount", "shares"] = "amount"
     amount: float | None = None
     quantity: float | None = None
     note: str = ""
+
+
+class PortfolioOrder(BaseModel):
+    item_ids: list[int] = []
 
 
 def _service(request: Request) -> PortfolioService:
@@ -62,10 +75,31 @@ def _fail(error: PortfolioError) -> HTTPException:
 @router.get("")
 def list_portfolios(request: Request, db=Depends(get_session)):
     rows = db.scalars(
-        select(Portfolio).order_by(Portfolio.sort_order.asc(), Portfolio.id.asc())
+        select(Portfolio).order_by(Portfolio.sort_order.desc(), Portfolio.id.desc())
     ).all()
     service = _service(request)
     return {"items": [service.summary(db, row) for row in rows]}
+
+
+@router.put("/order")
+def reorder_portfolios(
+    payload: PortfolioOrder, request: Request, db=Depends(get_session)
+):
+    rows = list(db.scalars(select(Portfolio)).all())
+    by_id = {row.id: row for row in rows}
+    if len(set(payload.item_ids)) != len(payload.item_ids):
+        raise HTTPException(422, detail={"code": "duplicate_portfolio"})
+    missing = [item_id for item_id in payload.item_ids if item_id not in by_id]
+    if missing:
+        raise HTTPException(404, "portfolio not found")
+    ordered = [by_id[item_id] for item_id in payload.item_ids]
+    ordered.extend(row for row in rows if row.id not in set(payload.item_ids))
+    total = len(ordered)
+    for index, row in enumerate(ordered):
+        row.sort_order = total - index
+    db.commit()
+    service = _service(request)
+    return {"items": [service.summary(db, row) for row in ordered]}
 
 
 @router.post("", status_code=201)
@@ -187,8 +221,30 @@ def add_trade(
     db=Depends(get_session),
 ):
     portfolio = _portfolio(db, portfolio_id)
+    instrument_id = payload.instrument_id
+    if instrument_id is None and payload.instrument is not None:
+        instrument = upsert_instrument(
+            db,
+            symbol=payload.instrument.symbol,
+            name=payload.instrument.name or payload.instrument.symbol,
+            market=payload.instrument.market,
+            asset_type=payload.instrument.asset_type,
+        )
+        instrument_id = instrument.id
+    if instrument_id is None:
+        raise HTTPException(422, detail={"code": "instrument_required"})
     try:
-        return _service(request).add_trade(db, portfolio, **payload.model_dump())
+        return _service(request).add_trade(
+            db,
+            portfolio,
+            instrument_id=instrument_id,
+            side=payload.side,
+            trade_date=payload.trade_date,
+            input_mode=payload.input_mode,
+            amount=payload.amount,
+            quantity=payload.quantity,
+            note=payload.note,
+        )
     except PortfolioError as error:
         raise _fail(error) from error
 

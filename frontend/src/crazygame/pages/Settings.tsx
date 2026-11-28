@@ -295,9 +295,6 @@ export function SettingsPage() {
               <span>
                 {t('settings.versionLabel', { version: version?.version ?? '--' })}
               </span>
-              <span>
-                {t('settings.buildLabel', { date: version?.build_date ?? '--' })}
-              </span>
             </div>
           </section>
 
@@ -309,8 +306,9 @@ export function SettingsPage() {
             </header>
             <p className="insight-lead" data-testid="privacy-intro">
               {t('settings.privacyIntro')}
+              <br />
+              {t('settings.privacyBody')}
             </p>
-            <p className="overview-placeholder">{t('settings.privacyBody')}</p>
           </section>
         </div>
       </div>
