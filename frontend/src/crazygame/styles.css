@@ -4732,6 +4732,60 @@ strong {
   border-color: oklch(72% 0.12 262 / 0.45);
   background: oklch(40% 0.08 258 / 0.35);
 }
+.alert-readonly {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-md);
+  background: oklch(26% 0.04 255 / 0.6);
+}
+.alert-readonly strong {
+  font-size: 0.86rem;
+  font-weight: 620;
+}
+.alert-readonly small {
+  color: var(--color-faint);
+  font-family: var(--font-data);
+  font-size: 0.68rem;
+}
+.alert-channels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.inbox-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-bottom: 0.6rem;
+}
+.inbox-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+.inbox-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+.inbox-group-head h3 {
+  margin: 0;
+  color: var(--color-faint);
+  font-family: var(--font-data);
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.inbox-group-head span {
+  color: var(--color-faint);
+  font-family: var(--font-data);
+  font-size: 0.62rem;
+}
 .pf-dialog.alert-dialog {
   width: min(44rem, calc(100vw - 2rem));
 }

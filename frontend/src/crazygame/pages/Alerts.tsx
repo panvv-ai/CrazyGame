@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
+import { Lock, Pencil, SlidersHorizontal } from 'lucide-react'
 
 import { api } from '../api'
 import { Dialog } from '../components/Dialog'
 import { MarkdownReport } from '../components/MarkdownReport'
 import { ChannelChips } from '../components/NotifyChannels'
 import { SelectMenu } from '../components/SelectMenu'
+import { SubscriptionDialog } from '../components/SubscriptionDialog'
+import { useToast } from '../components/feedback'
 import { PageHeader } from '../components/ui'
 import type {
   AlertRule,
@@ -15,6 +19,15 @@ import type {
   WatchlistItem,
 } from '../types'
 
+type AlertFrequency = 'daily' | '30m' | '1h' | '6h' | 'custom'
+
+const FREQUENCY_MINUTES: Record<Exclude<AlertFrequency, 'custom'>, number> = {
+  daily: 1440,
+  '30m': 30,
+  '1h': 60,
+  '6h': 360,
+}
+
 function tagLabelKey(item: { market: string; asset_type: string }) {
   if (item.asset_type === 'stock') return `market.${item.market}`
   return item.asset_type === 'listed_etf'
@@ -22,8 +35,17 @@ function tagLabelKey(item: { market: string; asset_type: string }) {
     : 'asset.open_end_fund'
 }
 
+function ruleFrequency(rule: AlertRule): AlertFrequency {
+  if (rule.once_per_day) return 'daily'
+  if (rule.cooldown_minutes === 30) return '30m'
+  if (rule.cooldown_minutes === 60) return '1h'
+  if (rule.cooldown_minutes === 360) return '6h'
+  return 'custom'
+}
+
 export function AlertsPage() {
   const { t } = useTranslation()
+  const { notify } = useToast()
   const [rules, setRules] = useState<AlertRule[]>([])
   const [portfolios, setPortfolios] = useState<PortfolioSummary[]>([])
   const [messages, setMessages] = useState<InboxMessage[]>([])
@@ -31,12 +53,18 @@ export function AlertsPage() {
   const [loading, setLoading] = useState(true)
   const [watchlist, setWatchlist] = useState<WatchlistItem[]>([])
   const [dialogOpen, setDialogOpen] = useState(false)
+  const [editingRule, setEditingRule] = useState<AlertRule | null>(null)
   const [instrumentId, setInstrumentId] = useState<number | ''>('')
   const [metric, setMetric] = useState<'price' | 'change_pct'>('price')
   const [direction, setDirection] = useState<'above' | 'below'>('above')
   const [threshold, setThreshold] = useState('')
-  const [frequency, setFrequency] = useState<'daily' | '30m' | '1h' | '6h'>('daily')
-  const [openReport, setOpenReport] = useState<InboxMessage | null>(null)
+  const [frequency, setFrequency] = useState<AlertFrequency>('daily')
+  const [alertError, setAlertError] = useState('')
+  const [openMessage, setOpenMessage] = useState<InboxMessage | null>(null)
+  const [subscriptionFor, setSubscriptionFor] = useState<PortfolioSummary | null>(null)
+  const [inboxFilter, setInboxFilter] = useState<'all' | 'alert' | 'report' | 'system'>(
+    'all'
+  )
   const [channels, setChannels] = useState<NotifyChannel[]>([])
   const [selectedChannels, setSelectedChannels] = useState<number[]>([])
 
@@ -57,9 +85,7 @@ export function AlertsPage() {
         setUnreadCount(inboxPayload.unread_count)
         setWatchlist(watchlistPayload.items)
         setChannels(channelPayload.items)
-        setSelectedChannels(
-          channelPayload.items.filter((item) => item.enabled).map((item) => item.id)
-        )
+        setSelectedChannels([])
         setInstrumentId(watchlistPayload.items[0]?.instrument_id ?? '')
       })
       .catch(() => undefined)
@@ -71,15 +97,58 @@ export function AlertsPage() {
     }
   }, [])
 
-  const FREQUENCY_MINUTES: Record<string, number> = {
-    daily: 1440,
-    '30m': 30,
-    '1h': 60,
-    '6h': 360,
+  function resetAlertForm() {
+    setEditingRule(null)
+    setInstrumentId(watchlist[0]?.instrument_id ?? '')
+    setMetric('price')
+    setDirection('above')
+    setThreshold('')
+    setFrequency('daily')
+    setSelectedChannels([])
+    setAlertError('')
+  }
+
+  function openCreateAlert() {
+    resetAlertForm()
+    setDialogOpen(true)
+  }
+
+  function openEditAlert(rule: AlertRule) {
+    setEditingRule(rule)
+    setInstrumentId(rule.instrument_id)
+    setMetric(rule.metric)
+    setDirection(rule.direction)
+    setThreshold(String(rule.threshold))
+    setFrequency(ruleFrequency(rule))
+    setSelectedChannels(
+      rule.channel_ids.filter((id) => channels.some((channel) => channel.id === id))
+    )
+    setAlertError('')
+    setDialogOpen(true)
+  }
+
+  function closeAlertDialog() {
+    setDialogOpen(false)
+    resetAlertForm()
+  }
+
+  function frequencyPayload() {
+    if (frequency === 'custom' && editingRule) {
+      return {
+        once_per_day: editingRule.once_per_day,
+        cooldown_minutes: editingRule.cooldown_minutes,
+      }
+    }
+    const preset = frequency === 'custom' ? 'daily' : frequency
+    return {
+      once_per_day: preset === 'daily',
+      cooldown_minutes: FREQUENCY_MINUTES[preset],
+    }
   }
 
   async function createRule() {
     if (instrumentId === '' || !threshold) return
+    setAlertError('')
     try {
       const created = await api.createAlert({
         instrument_id: Number(instrumentId),
@@ -88,15 +157,39 @@ export function AlertsPage() {
         direction,
         threshold: Number(threshold),
         channel_ids: selectedChannels,
-        once_per_day: frequency === 'daily',
         market_hours_only: true,
-        cooldown_minutes: FREQUENCY_MINUTES[frequency],
+        ...frequencyPayload(),
       })
       setRules((current) => [...current, created])
-      setDialogOpen(false)
-      setThreshold('')
-    } catch {
-      // Keep the dialog open so the input is not lost.
+      closeAlertDialog()
+      notify(t('alerts.saved'), 'success')
+    } catch (reason) {
+      setAlertError(
+        reason instanceof Error ? reason.message : t('common.unknownError')
+      )
+    }
+  }
+
+  async function updateRule() {
+    if (!editingRule || !threshold) return
+    setAlertError('')
+    try {
+      const updated = await api.updateAlert(editingRule.id, {
+        metric,
+        direction,
+        threshold: Number(threshold),
+        channel_ids: selectedChannels,
+        ...frequencyPayload(),
+      })
+      setRules((current) =>
+        current.map((entry) => (entry.id === updated.id ? updated : entry))
+      )
+      closeAlertDialog()
+      notify(t('alerts.updated'), 'success')
+    } catch (reason) {
+      setAlertError(
+        reason instanceof Error ? reason.message : t('common.unknownError')
+      )
     }
   }
 
@@ -151,6 +244,41 @@ export function AlertsPage() {
     return t('alerts.frequencyCustom', { count: minutes })
   }
 
+  function applySubscription(updated: PortfolioSummary) {
+    setPortfolios((current) =>
+      current.map((item) => (item.id === updated.id ? updated : item))
+    )
+  }
+
+  function channelSummary(ids: number[]) {
+    const names = ids
+      .map((id) => channels.find((channel) => channel.id === id)?.name)
+      .filter((name): name is string => Boolean(name))
+    return names.length
+      ? t('alerts.appAndPush', { channels: names.join('、') })
+      : t('common.inAppOnly')
+  }
+
+  function pushFrequencyLabel(days: number) {
+    if (days === 2) return t('subscription.frequency2')
+    if (days === 7) return t('subscription.frequency7')
+    if (days === 30) return t('subscription.frequency30')
+    return t('subscription.frequency1')
+  }
+
+  function subscriptionSummary(item: PortfolioSummary) {
+    const subscription = item.subscription
+    if (!subscription?.push_enabled) return t('common.inAppOnly')
+    const names = subscription.channel_ids
+      .map((id) => channels.find((channel) => channel.id === id)?.name)
+      .filter((name): name is string => Boolean(name))
+    if (!names.length) return t('common.inAppOnly')
+    return t('alerts.pushWithFrequency', {
+      channels: names.join('、'),
+      frequency: pushFrequencyLabel(subscription.frequency_days),
+    })
+  }
+
   async function markOne(message: InboxMessage) {
     if (message.read_at) return
     const stamp = new Date().toISOString()
@@ -183,6 +311,37 @@ export function AlertsPage() {
     window.dispatchEvent(new CustomEvent('crazygame:inbox-changed'))
   }
 
+  const inboxGroups = [
+    {
+      key: 'alert' as const,
+      label: t('alerts.groupAlerts'),
+      items: messages.filter((message) => message.kind === 'alert'),
+    },
+    {
+      key: 'report' as const,
+      label: t('alerts.groupReports'),
+      items: messages.filter((message) => message.kind === 'report'),
+    },
+    {
+      key: 'system' as const,
+      label: t('alerts.groupSystem'),
+      items: messages.filter((message) => message.kind === 'system'),
+    },
+  ].filter((group) => group.items.length > 0)
+  const visibleGroups =
+    inboxFilter === 'all'
+      ? inboxGroups
+      : inboxGroups.filter((group) => group.key === inboxFilter)
+  const alertFrequencyOptions = [
+    { value: 'daily', label: t('alerts.frequencyDaily') },
+    { value: '30m', label: t('alerts.frequency30m') },
+    { value: '1h', label: t('alerts.frequency1h') },
+    { value: '6h', label: t('alerts.frequency6h') },
+    ...(editingRule && frequency === 'custom'
+      ? [{ value: 'custom', label: frequencyLabel(editingRule.cooldown_minutes) }]
+      : []),
+  ]
+
   return (
     <>
       <PageHeader
@@ -193,7 +352,7 @@ export function AlertsPage() {
             type="button"
             className="button button-primary"
             data-testid="new-alert"
-            onClick={() => setDialogOpen(true)}
+            onClick={openCreateAlert}
           >
             {t('alerts.create')}
           </button>
@@ -230,6 +389,15 @@ export function AlertsPage() {
                     <button
                       type="button"
                       className="button button-ghost"
+                      data-testid="rule-edit"
+                      onClick={() => openEditAlert(rule)}
+                    >
+                      <Pencil size={14} />
+                      {t('common.edit')}
+                    </button>
+                    <button
+                      type="button"
+                      className="button button-ghost"
                       data-testid="rule-delete"
                       onClick={() => void removeRule(rule)}
                     >
@@ -246,8 +414,13 @@ export function AlertsPage() {
                     {rule.threshold}
                   </div>
                   <div className="ar-meta">
-                    <span>{frequencyLabel(rule.cooldown_minutes)}</span>
+                    <span>
+                      {rule.once_per_day
+                        ? t('alerts.frequencyDaily')
+                        : frequencyLabel(rule.cooldown_minutes)}
+                    </span>
                     {rule.market_hours_only ? <span>{t('alerts.marketHoursOnly')}</span> : null}
+                    <span>{channelSummary(rule.channel_ids)}</span>
                   </div>
                 </div>
               ))}
@@ -281,7 +454,28 @@ export function AlertsPage() {
                         ? t('alerts.subscribed')
                         : t('alerts.notSubscribed')}
                     </label>
+                    {item.report_subscribed ? (
+                      <button
+                        type="button"
+                        className="button button-ghost"
+                        data-testid="subscription-edit"
+                        onClick={() => setSubscriptionFor(item)}
+                      >
+                        <SlidersHorizontal size={14} />
+                        {t('common.edit')}
+                      </button>
+                    ) : null}
                   </div>
+                  {item.report_subscribed ? (
+                    <div className="ar-meta">
+                      <span>{subscriptionSummary(item)}</span>
+                      <span>
+                        {t('subscription.reportTimeShort', {
+                          time: item.subscription?.report_time ?? '16:30',
+                        })}
+                      </span>
+                    </div>
+                  ) : null}
                 </div>
               ))}
             </div>
@@ -308,67 +502,134 @@ export function AlertsPage() {
             </button>
           </header>
 
-          {!messages.length ? (
+          <div className="inbox-filters" role="group" aria-label={t('alerts.inboxTitle')}>
+            <button
+              type="button"
+              className={`chip ${inboxFilter === 'all' ? 'is-on' : ''}`}
+              onClick={() => setInboxFilter('all')}
+            >
+              {t('common.all')}
+            </button>
+            <button
+              type="button"
+              className={`chip ${inboxFilter === 'alert' ? 'is-on' : ''}`}
+              onClick={() => setInboxFilter('alert')}
+            >
+              {t('alerts.groupAlerts')}
+            </button>
+            <button
+              type="button"
+              className={`chip ${inboxFilter === 'report' ? 'is-on' : ''}`}
+              onClick={() => setInboxFilter('report')}
+            >
+              {t('alerts.groupReports')}
+            </button>
+            {inboxGroups.some((group) => group.key === 'system') ? (
+              <button
+                type="button"
+                className={`chip ${inboxFilter === 'system' ? 'is-on' : ''}`}
+                onClick={() => setInboxFilter('system')}
+              >
+                {t('alerts.groupSystem')}
+              </button>
+            ) : null}
+          </div>
+
+          {!visibleGroups.length ? (
             <p className="overview-placeholder">{t('alerts.inboxEmpty')}</p>
           ) : null}
 
-          <div className="unread-list">
-            {messages.map((message) => (
-              <button
-                type="button"
-                key={message.id}
-                className={`unread-row ${message.read_at ? '' : 'is-unread'}`}
-                data-testid="inbox-row"
-                data-unread={message.read_at ? 'false' : 'true'}
-                onClick={() => {
-                  void markOne(message)
-                  if (message.kind === 'report' && message.body) {
-                    setOpenReport(message)
-                  }
-                }}
-              >
-                {message.read_at ? null : <span className="mark" aria-hidden="true" />}
-                <span>
-                  <strong>{message.title}</strong>
-                  <p>{message.summary}</p>
-                </span>
-              </button>
+          <div className="inbox-groups">
+            {visibleGroups.map((group) => (
+              <section className="inbox-group" key={group.key}>
+                <header className="inbox-group-head">
+                  <h3>{group.label}</h3>
+                  <span>{group.items.length}</span>
+                </header>
+                <div className="unread-list">
+                  {group.items.map((message) => (
+                    <button
+                      type="button"
+                      key={message.id}
+                      className={`unread-row ${message.read_at ? '' : 'is-unread'}`}
+                      data-testid="inbox-row"
+                      data-unread={message.read_at ? 'false' : 'true'}
+                      onClick={() => {
+                        void markOne(message)
+                        if (message.body) {
+                          setOpenMessage(message)
+                        }
+                      }}
+                    >
+                      {message.read_at ? null : (
+                        <span className="mark" aria-hidden="true" />
+                      )}
+                      <span>
+                        <strong>{message.title}</strong>
+                        <p>{message.summary}</p>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
             ))}
           </div>
         </aside>
       </div>
 
-      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)}>
+      <Dialog open={dialogOpen} onClose={closeAlertDialog}>
         <div className="pf-dialog alert-dialog">
           <header className="pf-dialog-head">
             <div>
-              <h2>{t('alerts.create')}</h2>
-              <p>{t('alerts.createHint')}</p>
+              <h2>{editingRule ? t('alerts.edit') : t('alerts.create')}</h2>
+              <p>
+                {editingRule
+                  ? editingRule.instrument_name || editingRule.name
+                  : t('alerts.createHint')}
+              </p>
             </div>
             <button
               type="button"
               className="pf-dialog-close"
               aria-label={t('common.close')}
-              onClick={() => setDialogOpen(false)}
+              onClick={closeAlertDialog}
             >
               ✕
             </button>
           </header>
           <div className="pf-dialog-body">
-            <div className="pf-field">
-              <label htmlFor="alert-instrument">{t('alerts.instrument')}</label>
-              <SelectMenu
-                id="alert-instrument"
-                testId="alert-instrument"
-                value={instrumentId === '' ? '' : String(instrumentId)}
-                options={watchlist.map((item) => ({
-                  value: String(item.instrument_id),
-                  label: item.name,
-                  hint: `${item.symbol} · ${t(tagLabelKey(item))}`,
-                }))}
-                onChange={(next) => setInstrumentId(Number(next))}
-              />
-            </div>
+            {alertError ? <p className="form-error">{alertError}</p> : null}
+            {editingRule ? (
+              <div className="pf-field">
+                <span className="pf-dialog-label">{t('alerts.instrument')}</span>
+                <div
+                  className="alert-readonly"
+                  data-testid="alert-instrument-readonly"
+                >
+                  <strong>
+                    {editingRule.instrument_name || editingRule.name}
+                  </strong>
+                  <small>
+                    {editingRule.symbol} · {t(tagLabelKey(editingRule))}
+                  </small>
+                </div>
+              </div>
+            ) : (
+              <div className="pf-field">
+                <label htmlFor="alert-instrument">{t('alerts.instrument')}</label>
+                <SelectMenu
+                  id="alert-instrument"
+                  testId="alert-instrument"
+                  value={instrumentId === '' ? '' : String(instrumentId)}
+                  options={watchlist.map((item) => ({
+                    value: String(item.instrument_id),
+                    label: item.name,
+                    hint: `${item.symbol} · ${t(tagLabelKey(item))}`,
+                  }))}
+                  onChange={(next) => setInstrumentId(Number(next))}
+                />
+              </div>
+            )}
             <div className="alert-condition-row">
               <div className="pf-dialog-field">
                 <span className="pf-dialog-label">{t('alerts.metric')}</span>
@@ -425,33 +686,38 @@ export function AlertsPage() {
                 id="alert-frequency"
                 testId="alert-frequency"
                 value={frequency}
-                options={[
-                  { value: 'daily', label: t('alerts.frequencyDaily') },
-                  { value: '30m', label: t('alerts.frequency30m') },
-                  { value: '1h', label: t('alerts.frequency1h') },
-                  { value: '6h', label: t('alerts.frequency6h') },
-                ]}
-                onChange={(next) => setFrequency(next as typeof frequency)}
+                options={alertFrequencyOptions}
+                onChange={(next) => setFrequency(next as AlertFrequency)}
               />
             </div>
-            {channels.length ? (
-              <div className="pf-field">
-                <label>{t('settings.channelLabel')}</label>
-                <div className="channel-chips">
-                  <ChannelChips
-                    channels={channels}
-                    selected={selectedChannels}
-                    onToggle={(id) =>
-                      setSelectedChannels((current) =>
-                        current.includes(id)
-                          ? current.filter((item) => item !== id)
-                          : [...current, id]
-                      )
-                    }
-                  />
-                </div>
+            <div className="pf-field">
+              <span className="pf-dialog-label">{t('alerts.channels')}</span>
+              <div className="alert-channels">
+                <span className="chip is-on subscription-locked">
+                  <Lock size={12} aria-hidden="true" />
+                  {t('common.inAppOnly')}
+                </span>
+                <ChannelChips
+                  channels={channels}
+                  selected={selectedChannels}
+                  onToggle={(id) =>
+                    setSelectedChannels((current) =>
+                      current.includes(id)
+                        ? current.filter((item) => item !== id)
+                        : [...current, id]
+                    )
+                  }
+                />
               </div>
-            ) : null}
+              {!channels.length ? (
+                <p className="subscription-empty">
+                  {t('alerts.noChannels')}{' '}
+                  <Link to="/settings#set-notify" className="link-button">
+                    {t('settings.manageChannels')}
+                  </Link>
+                </p>
+              ) : null}
+            </div>
           </div>
           <footer className="pf-dialog-foot">
             <span className="hint">{t('portfolios.footHint')}</span>
@@ -459,15 +725,15 @@ export function AlertsPage() {
               <button
                 type="button"
                 className="button button-secondary"
-                onClick={() => setDialogOpen(false)}
+                onClick={closeAlertDialog}
               >
                 {t('common.cancel')}
               </button>
               <button
                 type="button"
                 className="button button-primary"
-                data-testid="alert-save"
-                onClick={() => void createRule()}
+                data-testid={editingRule ? 'alert-update' : 'alert-save'}
+                onClick={() => void (editingRule ? updateRule() : createRule())}
               >
                 {t('common.save')}
               </button>
@@ -476,31 +742,38 @@ export function AlertsPage() {
         </div>
       </Dialog>
 
-      <Dialog open={openReport !== null} onClose={() => setOpenReport(null)}>
-        {openReport ? (
+      <Dialog open={openMessage !== null} onClose={() => setOpenMessage(null)}>
+        {openMessage ? (
           <div className="pf-dialog" data-testid="report-dialog">
             <header className="pf-dialog-head">
               <div>
-                <h2>{openReport.title}</h2>
-                <p>{openReport.created_at.slice(0, 10)}</p>
+                <h2>{openMessage.title}</h2>
+                <p>{openMessage.created_at.slice(0, 10)}</p>
               </div>
               <button
                 type="button"
                 className="pf-dialog-close"
                 aria-label={t('common.close')}
-                onClick={() => setOpenReport(null)}
+                onClick={() => setOpenMessage(null)}
               >
                 ✕
               </button>
             </header>
             <div className="pf-dialog-body">
               <div className="insight-markdown" data-testid="report-body">
-                <MarkdownReport content={openReport.body} />
+                <MarkdownReport content={openMessage.body} />
               </div>
             </div>
           </div>
         ) : null}
       </Dialog>
+
+      <SubscriptionDialog
+        open={subscriptionFor !== null}
+        portfolio={subscriptionFor}
+        onClose={() => setSubscriptionFor(null)}
+        onSaved={applySubscription}
+      />
     </>
   )
 }

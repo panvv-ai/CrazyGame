@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '../api'
+import { ToastProvider } from '../components/feedback'
 import i18n from '../i18n'
 import '../i18n'
 import { AlertsPage } from './Alerts'
@@ -19,6 +20,7 @@ vi.mock('../api', () => ({
     watchlistQuotes: vi.fn(),
     channels: vi.fn(),
     createAlert: vi.fn(),
+    updateAlert: vi.fn(),
     setAlertEnabled: vi.fn(),
     removeAlert: vi.fn(),
   },
@@ -94,9 +96,9 @@ const inbox = {
       kind: 'alert',
       title: 'Moutai alert',
       summary: 'crossed 1500',
-      body: '',
-      ref_kind: 'instrument',
-      ref_id: 11,
+      body: '**规则**：价格提醒\n\n- 现价：1510.00\n- 涨跌幅：+0.67%',
+      ref_kind: 'alert',
+      ref_id: 2,
       read_at: '2026-11-26T16:30:00',
       created_at: '2026-11-26T16:30:00',
     },
@@ -136,16 +138,27 @@ function mockAll(overrides: { inbox?: unknown; portfolio?: unknown } = {}) {
     id: 2,
     threshold: 1600,
   } as never)
-  vi.mocked(api.channels).mockResolvedValue({ items: [] } as never)
+  vi.mocked(api.updateAlert).mockResolvedValue({
+    ...rules.items[0],
+    threshold: 1600,
+    channel_ids: [7],
+  } as never)
+  vi.mocked(api.channels).mockResolvedValue({
+    items: [
+      { id: 7, name: '飞书', type: 'feishu', config: {}, enabled: true },
+    ],
+  } as never)
   vi.mocked(api.setAlertEnabled).mockResolvedValue({} as never)
   vi.mocked(api.removeAlert).mockResolvedValue({ ok: true } as never)
 }
 
 function renderPage() {
   return render(
-    <MemoryRouter>
-      <AlertsPage />
-    </MemoryRouter>
+    <ToastProvider>
+      <MemoryRouter>
+        <AlertsPage />
+      </MemoryRouter>
+    </ToastProvider>
   )
 }
 
@@ -241,5 +254,64 @@ describe('AlertsPage', () => {
         expect.objectContaining({ instrument_id: 11, threshold: 1600 })
       )
     })
+  })
+
+  it('edits an alert without allowing the instrument to change', async () => {
+    mockAll()
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('rule-edit'))
+    expect(screen.getByTestId('alert-instrument-readonly')).toBeInTheDocument()
+    expect(screen.queryByTestId('alert-instrument')).toBeNull()
+
+    fireEvent.change(screen.getByTestId('alert-threshold'), {
+      target: { value: '1600' },
+    })
+    fireEvent.click(screen.getByTestId('channel-chip'))
+    fireEvent.click(screen.getByTestId('alert-update'))
+
+    await waitFor(() => {
+      expect(api.updateAlert).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({ threshold: 1600, channel_ids: [7] })
+      )
+    })
+    expect(vi.mocked(api.updateAlert).mock.calls[0][1]).not.toHaveProperty(
+      'instrument_id'
+    )
+  })
+
+  it('opens the subscription editor from the subscriptions card', async () => {
+    mockAll({
+      portfolio: {
+        ...portfolio,
+        report_subscribed: true,
+        subscription: {
+          ...portfolio.subscription,
+          push_enabled: true,
+          channel_ids: [7],
+          frequency_days: 2,
+        },
+      },
+    })
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('subscription-edit'))
+
+    const dialog = await screen.findByTestId('subscription-dialog')
+    expect(dialog).toBeInTheDocument()
+    expect(dialog.textContent).toContain(
+      i18n.t('subscription.reportTimeValue', { time: '16:30' })
+    )
+  })
+
+  it('opens any inbox message as rendered markdown', async () => {
+    mockAll()
+    renderPage()
+
+    fireEvent.click(await screen.findByText('Moutai alert'))
+
+    const body = await screen.findByTestId('report-body')
+    expect(body.textContent).toContain('现价：1510.00')
   })
 })
