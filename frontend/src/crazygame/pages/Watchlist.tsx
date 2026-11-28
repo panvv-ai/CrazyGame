@@ -143,6 +143,8 @@ export function WatchlistPage() {
   const [sparklines, setSparklines] = useState<Record<number, number[]>>({})
   const [chartItem, setChartItem] = useState<WatchlistItem | null>(null)
   const [recognized, setRecognized] = useState<RecognizedInstrument[]>([])
+  const [recognizedEmpty, setRecognizedEmpty] = useState(false)
+  const [recognizing, setRecognizing] = useState(false)
   const [error, setError] = useState('')
   const [pendingRemove, setPendingRemove] = useState<WatchlistItem | null>(null)
   const [addedKeys, setAddedKeys] = useState<string[]>([])
@@ -246,6 +248,23 @@ export function WatchlistPage() {
     [visible]
   )
 
+  const watchKeys = useMemo(
+    () => new Set(items.map((item) => `${item.market}:${item.symbol}`)),
+    [items]
+  )
+
+  function recognizeKey(item: RecognizedInstrument) {
+    return item.instrument
+      ? `${item.instrument.market}:${item.instrument.symbol}`
+      : item.code
+  }
+
+  function canAddRecognized(item: RecognizedInstrument) {
+    if (!item.instrument) return false
+    const key = recognizeKey(item)
+    return !watchKeys.has(key) && !addedKeys.includes(key)
+  }
+
   function reloadItems() {
     return api.watchlistQuotes().then((payload) => {
       setItems(payload.items)
@@ -282,24 +301,48 @@ export function WatchlistPage() {
   }
 
   async function recognize(file: File) {
+    setRecognizing(true)
+    setError('')
+    setRecognized([])
+    setRecognizedEmpty(false)
     try {
       const payload = await aiApi.recognizeImage(file)
-      setRecognized(payload.items)
+      const seen = new Set<string>()
+      const unique = payload.items.filter((item) => {
+        const key = recognizeKey(item)
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+      setRecognized(unique)
+      setRecognizedEmpty(unique.length === 0)
     } catch {
       setError(t('watchlist.imageFailed'))
+    } finally {
+      setRecognizing(false)
     }
   }
 
-  async function addRecognized() {
-    for (const item of recognized) {
-      if (!item.instrument) continue
-      await api.addWatchlist({
-        ...item.instrument,
-        kind: item.instrument.asset_type === 'stock' ? 'stock' : 'fund',
-      })
+  async function addRecognizedItems(list: RecognizedInstrument[]) {
+    let added = 0
+    for (const item of list) {
+      const instrument = item.instrument
+      if (!instrument) continue
+      try {
+        await api.addWatchlist({
+          ...instrument,
+          kind: instrument.asset_type === 'stock' ? 'stock' : 'fund',
+        })
+        setAddedKeys((current) => [...current, recognizeKey(item)])
+        added += 1
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : t('common.unknownError'))
+      }
     }
-    setRecognized([])
-    await reloadItems()
+    if (added) {
+      notify(t('watchlist.added'), 'success')
+      await reloadItems()
+    }
   }
 
   async function dropOn(targetId: number) {
@@ -415,20 +458,14 @@ export function WatchlistPage() {
         title={t('watchlist.title')}
         subtitle={t('watchlist.subtitle')}
         action={
-          <>
-            <Button
-              variant="secondary"
-              onClick={() => document.getElementById('watch-image')?.click()}
-            >
-              {t('watchlist.recognize')}
-            </Button>
-            <Button
-              variant="primary"
-              onClick={() => document.getElementById('watch-search')?.focus()}
-            >
-              {t('watchlist.addTitle')}
-            </Button>
-          </>
+          <Button
+            variant="secondary"
+            data-testid="recognize-image"
+            disabled={recognizing}
+            onClick={() => document.getElementById('watch-image')?.click()}
+          >
+            {recognizing ? t('watchlist.recognizing') : t('watchlist.recognize')}
+          </Button>
         }
       />
 
@@ -481,14 +518,90 @@ export function WatchlistPage() {
           ) : null}
         </div>
 
-        {recognized.length ? (
-          <div className="glass-panel recognized-panel">
-            <div className="section-head">
-              <p>{t('watchlist.recognized')}</p>
-              <Button onClick={() => void addRecognized()}>
-                {t('watchlist.addSelected')}
-              </Button>
+        {recognizing || recognized.length || recognizedEmpty ? (
+          <div className="glass-panel recognize-panel" data-testid="recognize-panel">
+            <div className="recognize-head">
+              <span data-testid="recognize-status">
+                {recognizing
+                  ? t('watchlist.recognizing')
+                  : recognized.length
+                    ? t('watchlist.recognizedCount', { count: recognized.length })
+                    : t('watchlist.recognizedEmpty')}
+              </span>
+              <div className="recognize-actions">
+                {recognized.some(canAddRecognized) ? (
+                  <button
+                    type="button"
+                    className="button button-secondary button-compact"
+                    data-testid="add-recognized"
+                    onClick={() => void addRecognizedItems(recognized)}
+                  >
+                    {t('watchlist.addAll')}
+                  </button>
+                ) : null}
+                {!recognizing ? (
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={t('watchlist.recognizedDismiss')}
+                    data-testid="dismiss-recognized"
+                    onClick={() => {
+                      setRecognized([])
+                      setRecognizedEmpty(false)
+                    }}
+                  >
+                    ✕
+                  </button>
+                ) : null}
+              </div>
             </div>
+
+            {recognizing ? (
+              <p className="recognize-hint">{t('watchlist.recognizingHint')}</p>
+            ) : null}
+            {!recognizing && recognizedEmpty ? (
+              <p className="recognize-hint">{t('watchlist.recognizedEmptyHint')}</p>
+            ) : null}
+
+            {recognized.length ? (
+              <div className="recognize-list">
+                {recognized.map((item) => {
+                  const key = recognizeKey(item)
+                  const instrument = item.instrument
+                  const added = watchKeys.has(key) || addedKeys.includes(key)
+                  return (
+                    <div className="result-row" key={key} data-testid="recognized-row">
+                      <span className="who">
+                        <strong>{instrument?.name ?? item.name ?? item.code}</strong>
+                        <small>
+                          {instrument
+                            ? `${instrument.symbol} · ${t(tagLabelKey(instrument))}`
+                            : `${item.code} · ${t('watchlist.imageUnresolved')}`}
+                        </small>
+                      </span>
+                      <span className="side">
+                        {item.confidence === 'low' ? (
+                          <span className="tag">{t('watchlist.recognizedLow')}</span>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="button button-secondary button-compact"
+                          data-testid="add-recognized-item"
+                          disabled={!instrument || added}
+                          onClick={() => void addRecognizedItems([item])}
+                        >
+                          {!instrument
+                            ? t('watchlist.recognizedUnmatched')
+                            : added
+                              ? t('watchlist.addedShort')
+                              : t('watchlist.addToWatchlist')}
+                        </button>
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
+            ) : null}
           </div>
         ) : null}
 

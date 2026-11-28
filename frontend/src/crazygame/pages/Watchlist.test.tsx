@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { aiApi } from '../ai'
 import { api } from '../api'
 import { ToastProvider } from '../components/feedback'
 import i18n from '../i18n'
@@ -186,5 +187,98 @@ describe('WatchlistPage', () => {
       expect(api.reorderWatchlist).toHaveBeenCalledWith('all', [2, 3, 1])
     })
     expect(container.querySelectorAll('.watch-group')).toHaveLength(0)
+  })
+
+  function uploadScreenshot(container: HTMLElement) {
+    const input = container.querySelector('#watch-image') as HTMLInputElement
+    fireEvent.change(input, {
+      target: { files: [new File(['x'], 'shot.png', { type: 'image/png' })] },
+    })
+  }
+
+  const recognized = {
+    items: [
+      {
+        code: '600519',
+        name: '贵州茅台',
+        confidence: 'high',
+        instrument: {
+          symbol: '600519',
+          name: '贵州茅台',
+          market: 'CN',
+          asset_type: 'stock',
+          currency: 'CNY',
+          quote_mode: 'realtime',
+        },
+      },
+      {
+        code: '999999',
+        name: null,
+        confidence: 'low',
+        instrument: null,
+      },
+      {
+        code: '00700',
+        name: 'Tencent',
+        confidence: 'high',
+        instrument: {
+          symbol: '00700',
+          name: 'Tencent',
+          market: 'HK',
+          asset_type: 'stock',
+          currency: 'HKD',
+          quote_mode: 'realtime',
+        },
+      },
+    ],
+  }
+
+  it('lists every recognized instrument with its own add action', async () => {
+    vi.mocked(aiApi.recognizeImage).mockResolvedValue(recognized as never)
+    const { container } = renderPage()
+    uploadScreenshot(container)
+
+    const panel = await screen.findByTestId('recognize-panel')
+    expect(screen.getByTestId('recognize-status').textContent).toContain('3')
+    const rows = within(panel).getAllByTestId('recognized-row')
+    expect(rows).toHaveLength(3)
+
+    const unsupported = within(rows[1]).getByTestId('add-recognized-item')
+    expect(unsupported.textContent).toBe(i18n.t('watchlist.recognizedUnmatched'))
+    expect(unsupported).toBeDisabled()
+
+    const already = within(rows[2]).getByTestId('add-recognized-item')
+    expect(already.textContent).toBe(i18n.t('watchlist.addedShort'))
+    expect(already).toBeDisabled()
+  })
+
+  it('adds only the recognized instrument that was clicked', async () => {
+    vi.mocked(aiApi.recognizeImage).mockResolvedValue(recognized as never)
+    const { container } = renderPage()
+    uploadScreenshot(container)
+
+    const rows = await screen.findAllByTestId('recognized-row')
+    fireEvent.click(within(rows[0]).getByTestId('add-recognized-item'))
+
+    await waitFor(() => {
+      expect(api.addWatchlist).toHaveBeenCalledTimes(1)
+    })
+    expect(vi.mocked(api.addWatchlist).mock.calls[0][0]).toMatchObject({
+      symbol: '600519',
+      kind: 'stock',
+    })
+  })
+
+  it('says so when the screenshot has nothing to add', async () => {
+    vi.mocked(aiApi.recognizeImage).mockResolvedValue({ items: [] } as never)
+    const { container } = renderPage()
+    uploadScreenshot(container)
+
+    const panel = await screen.findByTestId('recognize-panel')
+    expect(within(panel).getByTestId('recognize-status').textContent).toBe(
+      i18n.t('watchlist.recognizedEmpty')
+    )
+    expect(within(panel).queryByTestId('recognized-row')).toBeNull()
+    expect(panel.textContent).toContain(i18n.t('watchlist.recognizedEmptyHint'))
   })
 })

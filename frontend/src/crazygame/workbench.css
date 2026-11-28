@@ -137,11 +137,17 @@ button {
   border: 0;
 }
 
-button:focus-visible,
-input:focus-visible,
-textarea:focus-visible {
+button:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 3px;
+}
+
+/* Text fields show focus through their own border; the raised outline box
+   clashes with the rounded field shells. */
+input:focus,
+select:focus,
+textarea:focus {
+  outline: none;
 }
 
 button:disabled,
@@ -3827,32 +3833,42 @@ strong {
   font-size: 0.62rem;
 }
 
-.recognized-panel {
-  display: grid;
-  gap: 0.35rem;
-  margin-top: 0.7rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid var(--color-rule);
+.recognize-panel {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  margin-top: 0.2rem;
+  border-radius: var(--radius-md);
 }
 
-.recognized-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+.recognize-head {
+  display: flex;
   align-items: center;
-  gap: 0.65rem;
-  padding: 0.55rem 0.65rem;
-  border-radius: var(--radius-sm);
-  background: var(--color-surface);
+  gap: 0.5rem;
+  padding: 0.6rem 0.9rem;
+  border-bottom: 1px solid var(--color-rule);
+  font-size: 0.76rem;
+  color: var(--color-ink-soft);
 }
 
-.recognized-row > span {
-  display: grid;
-  gap: 0.12rem;
+.recognize-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
 }
 
-.recognized-row small {
+.recognize-hint {
+  margin: 0;
+  padding: 0.75rem 0.9rem;
+  font-size: 0.75rem;
   color: var(--color-faint);
-  font-size: 0.62rem;
+}
+
+.recognize-list {
+  max-height: 16rem;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .instrument-grid {
@@ -4741,8 +4757,11 @@ strong {
 }
 
 .ai-context-select select:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 2px;
+  outline: none;
+}
+
+.ai-context-select:focus-within {
+  border-color: var(--color-focus);
 }
 
 .ai-mode-tabs {
