@@ -111,24 +111,14 @@ export function Portfolios({
         title={t('portfolios.title')}
         subtitle={t('portfolios.subtitle')}
         actions={
-          <>
-            <button
-              type="button"
-              className="icon-btn accent"
-              onClick={onNewPortfolio}
-              aria-label={t('portfolios.newPortfolio')}
-            >
-              <Plus size={18} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={onOpenSettings}
-              aria-label={t('nav.settings')}
-            >
-              <Settings size={18} />
-            </button>
-          </>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onOpenSettings}
+            aria-label={t('nav.settings')}
+          >
+            <Settings size={18} />
+          </button>
         }
       />
       <div className="page">

@@ -106,7 +106,7 @@ class MainActivity : Activity() {
     }
 
     override fun onBackPressed() {
-        if (Build.VERSION.SDK_INT < 33) handleBack()
+        handleBack()
     }
 
     private fun handleBack() {

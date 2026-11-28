@@ -59,6 +59,17 @@ Pushing a `mobile-v*` tag builds a signed `CrazyGame-v<version>.apk` release ass
 (for example, `CrazyGame-v1.1.0.apk`). Normal branches and pull requests build
 and upload the debug APK.
 
+## Releasing
+
+```bash
+./release-android.sh 1.2.0
+```
+
+The script bumps `versionName` and `versionCode`, builds the signed release APK,
+keeps a copy at `android/build/dist/CrazyGame-v<version>.apk` (ignored by git),
+commits and pushes the release, aligns the `mobile-v<version>` tag, and
+publishes the APK and its SHA-256 checksum to GitHub Releases.
+
 ## Data transfer
 
 The Android data package contains selectable watchlist, group, holding, alert,

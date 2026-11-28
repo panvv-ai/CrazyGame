@@ -1,13 +1,22 @@
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import {
   AlertTriangle,
   ChevronLeft,
   ChevronRight,
-  Orbit,
   X,
 } from 'lucide-react'
+
+import logoUrl from '../assets/logo.png'
 
 import { NewBadge } from '../../../src/crazygame/components/NewBadge'
 import {
@@ -38,20 +47,33 @@ export function PageHeader({
   compactTitle?: string
 }) {
   const { t, scrollRef, showDisclaimer, dismissDisclaimer } = useMobile()
-  const [compact, setCompact] = useState(false)
 
   useEffect(() => {
     const element = scrollRef.current
     if (!element) return
-    const onScroll = () => setCompact(element.scrollTop > 18)
-    onScroll()
+    let frame = 0
+    const update = () => {
+      frame = 0
+      const progress = Math.min(1, Math.max(0, element.scrollTop / 44))
+      element.style.setProperty('--nav-p', progress.toFixed(3))
+      element.classList.toggle('is-scrolled', element.scrollTop > 0)
+    }
+    const onScroll = () => {
+      if (frame) return
+      frame = requestAnimationFrame(update)
+    }
+    update()
     element.addEventListener('scroll', onScroll, { passive: true })
-    return () => element.removeEventListener('scroll', onScroll)
+    return () => {
+      element.removeEventListener('scroll', onScroll)
+      if (frame) cancelAnimationFrame(frame)
+      element.style.removeProperty('--nav-p')
+    }
   }, [scrollRef, title])
 
   return (
     <>
-      <header className={`page-nav${compact ? ' is-compact' : ''}`}>
+      <header className="page-nav">
         <div className="nav-compact">
           {back ? (
             <button
@@ -65,7 +87,7 @@ export function PageHeader({
           ) : (
             <span className="nav-brand">
               <span className="nav-brand-mark">
-                <Orbit size={17} />
+                <img src={logoUrl} alt="" />
               </span>
               <span className="nav-brand-name">CrazyGame</span>
             </span>
@@ -73,11 +95,11 @@ export function PageHeader({
           <span className="nav-compact-title">{compactTitle ?? title}</span>
           <div className="nav-actions">{actions}</div>
         </div>
-        <div className="nav-large">
-          <h1>{title}</h1>
-          {subtitle ? <p>{subtitle}</p> : null}
-        </div>
       </header>
+      <div className="nav-large">
+        <h1>{title}</h1>
+        {subtitle ? <p>{subtitle}</p> : null}
+      </div>
       {disclaimer && showDisclaimer ? (
         <DisclaimerBanner onDismiss={dismissDisclaimer} />
       ) : null}
@@ -410,30 +432,77 @@ export function Sheet({
   onClose: () => void
 }) {
   const { t } = useTranslation()
+  const [dragY, setDragY] = useState(0)
+  const [dragging, setDragging] = useState(false)
+  const dragRef = useRef<{ startY: number } | null>(null)
+  const dragYRef = useRef(0)
+
+  function startDrag(event: ReactPointerEvent<HTMLDivElement>) {
+    dragRef.current = { startY: event.clientY }
+    dragYRef.current = 0
+    setDragging(true)
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // Synthetic pointers and already-released touches cannot be captured.
+    }
+  }
+
+  function moveDrag(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!dragRef.current) return
+    const next = Math.max(0, event.clientY - dragRef.current.startY)
+    dragYRef.current = next
+    setDragY(next)
+  }
+
+  function endDrag() {
+    if (!dragRef.current) return
+    dragRef.current = null
+    setDragging(false)
+    if (dragYRef.current > 96) onClose()
+    dragYRef.current = 0
+    setDragY(0)
+  }
+
   return createPortal(
     <div className="sheet-portal">
       <div
         className="backdrop"
+        style={dragY ? { opacity: Math.max(0.45, 1 - dragY / 700) } : undefined}
         onClick={(event) => {
           if (event.target === event.currentTarget) onClose()
         }}
       >
-        <section className="sheet" role="dialog" aria-modal="true" aria-label={title}>
-          <div className="sheet-grab" />
-          <header className="sheet-head">
-            <div className="head-copy">
-              <h2>{title}</h2>
-              {subtitle ? <p>{subtitle}</p> : null}
-            </div>
-            <button
-              type="button"
-              className="sheet-close"
-              onClick={onClose}
-              aria-label={t('common.close')}
-            >
-              <X size={16} />
-            </button>
-          </header>
+        <section
+          className={`sheet${dragging ? ' is-dragging' : ''}`}
+          style={dragY ? { transform: `translateY(${dragY}px)` } : undefined}
+          role="dialog"
+          aria-modal="true"
+          aria-label={title}
+        >
+          <div
+            className="sheet-drag"
+            onPointerDown={startDrag}
+            onPointerMove={moveDrag}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+          >
+            <div className="sheet-grab" />
+            <header className="sheet-head">
+              <div className="head-copy">
+                <h2>{title}</h2>
+                {subtitle ? <p>{subtitle}</p> : null}
+              </div>
+              <button
+                type="button"
+                className="sheet-close"
+                onClick={onClose}
+                aria-label={t('common.close')}
+              >
+                <X size={16} />
+              </button>
+            </header>
+          </div>
           <div className="sheet-body">{children}</div>
           {footer ? <footer className="sheet-foot">{footer}</footer> : null}
         </section>

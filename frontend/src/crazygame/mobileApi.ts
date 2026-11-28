@@ -2496,23 +2496,39 @@ export async function mobileApiRequest<T>(
   }
 
   if (url.pathname === '/settings/ai/test') {
+    const config = { ...(body as Record<string, unknown>) }
+    if (config.api_key === '••••••••') config.api_key = state.settings.ai.api_key
     let content = ''
-    await nativeAiStream(
-      [{ role: 'user', content: 'Reply with exactly: ok' }],
-      (event) => {
-        if (event.type === 'delta') content += event.content ?? ''
-        if (event.type === 'error') throw new Error(event.code || 'ai_config_failed')
-      },
-      undefined,
-      body
-    )
+    let failure = ''
+    let timer = 0
+    try {
+      await Promise.race([
+        nativeAiStream(
+          [{ role: 'user', content: 'Reply with exactly: ok' }],
+          (event) => {
+            if (event.type === 'delta') content += event.content ?? ''
+            if (event.type === 'error') failure = event.code || 'ai_config_failed'
+          },
+          undefined,
+          config
+        ),
+        new Promise<never>((_resolve, reject) => {
+          timer = window.setTimeout(() => reject(new Error('ai_timeout')), 25_000)
+        }),
+      ])
+    } catch {
+      failure = failure || 'ai_config_failed'
+    } finally {
+      window.clearTimeout(timer)
+    }
+    const ok = Boolean(content) && !failure
     return {
       json: false,
       tools: false,
-      stream: Boolean(content),
+      stream: ok,
       vision: false,
-      ok: Boolean(content),
-      code: content ? '' : 'ai_config_failed',
+      ok,
+      code: ok ? '' : failure || 'ai_empty',
       errors: {},
     } as T
   }

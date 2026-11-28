@@ -318,25 +318,14 @@ export function Watchlist({
         title={t('watchlist.title')}
         subtitle={t('watchlist.subtitle')}
         actions={
-          <>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => fileRef.current?.click()}
-              aria-label={t('watchlist.recognize')}
-              disabled={recognizing}
-            >
-              <Camera size={18} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={onOpenSettings}
-              aria-label={t('nav.settings')}
-            >
-              <Settings size={18} />
-            </button>
-          </>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onOpenSettings}
+            aria-label={t('nav.settings')}
+          >
+            <Settings size={18} />
+          </button>
         }
       />
       <div className="page">
@@ -357,6 +346,7 @@ export function Watchlist({
               className="scan-btn"
               onClick={() => fileRef.current?.click()}
               aria-label={t('watchlist.recognize')}
+              disabled={recognizing}
             >
               <Camera size={17} />
             </button>

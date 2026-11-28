@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronRight, Plus, Settings } from 'lucide-react'
+import { ChevronRight, Settings } from 'lucide-react'
 
 import { api } from '../../../src/crazygame/api'
 import { MarkdownReport } from '../../../src/crazygame/components/MarkdownReport'
@@ -30,12 +30,10 @@ import { useMobile } from '../context'
 export function Overview({
   onOpenPortfolio,
   onOpenMessages,
-  onNewPortfolio,
   onOpenSettings,
 }: {
   onOpenPortfolio: (id: number) => void
   onOpenMessages: () => void
-  onNewPortfolio: () => void
   onOpenSettings: () => void
 }) {
   const { t, i18n } = useTranslation()
@@ -101,24 +99,14 @@ export function Overview({
         title={t('nav.overview')}
         subtitle={t('overview.subtitle')}
         actions={
-          <>
-            <button
-              type="button"
-              className="icon-btn accent"
-              onClick={onNewPortfolio}
-              aria-label={t('overview.createGroup')}
-            >
-              <Plus size={18} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={onOpenSettings}
-              aria-label={t('nav.settings')}
-            >
-              <Settings size={18} />
-            </button>
-          </>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onOpenSettings}
+            aria-label={t('nav.settings')}
+          >
+            <Settings size={18} />
+          </button>
         }
       />
       <div className="page">

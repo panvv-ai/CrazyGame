@@ -142,6 +142,16 @@ export function AI({
     if (thread) thread.scrollTop = thread.scrollHeight
   }, [bubbles, report])
 
+  useEffect(() => {
+    if (!contextOpen) return
+    const onBack = (event: Event) => {
+      event.preventDefault()
+      setContextOpen(false)
+    }
+    window.addEventListener('crazygame:back', onBack)
+    return () => window.removeEventListener('crazygame:back', onBack)
+  }, [contextOpen])
+
   function selectContext(next: ChatContext) {
     setContext(next)
     setSessionId(undefined)
@@ -261,9 +271,10 @@ export function AI({
         }
       />
 
-      {error ? <p className="form-error" style={{ margin: '0 0 8px' }}>{error}</p> : null}
+      <div className="ai-body">
+        {error ? <p className="form-error" style={{ margin: '0 0 8px' }}>{error}</p> : null}
 
-      <div className="ai-context-bar">
+        <div className="ai-context-bar">
         <span className="ctx-icon">
           {context?.kind === 'portfolio' ? <Blocks size={16} /> : <Sparkles size={16} />}
         </span>
@@ -355,6 +366,7 @@ export function AI({
           </button>
         </div>
       )}
+      </div>
 
       {contextOpen ? (
         <Sheet

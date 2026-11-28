@@ -7,17 +7,6 @@ import type { AISettings, AppSettings } from '../../../src/crazygame/types'
 import { PageHeader, Segmented } from '../components/ui'
 import { useMobile } from '../context'
 
-function apkVersion() {
-  try {
-    const bridge = window.CrazyGameNative as unknown as
-      | { getVersion?: () => string }
-      | undefined
-    return bridge?.getVersion?.() || '1.1.0'
-  } catch {
-    return '1.1.0'
-  }
-}
-
 export function Settings({ onBack }: { onBack: () => void }) {
   const { t, i18n } = useTranslation()
   const { settings, setSettings, notify, bump, openModal } = useMobile()
@@ -28,10 +17,12 @@ export function Settings({ onBack }: { onBack: () => void }) {
     model: '',
     vision_model: '',
   })
-  const [capability, setCapability] = useState('')
+  const [capability, setCapability] = useState<{ ok: boolean; text: string } | null>(
+    null
+  )
   const [busy, setBusy] = useState(false)
+  const [testing, setTesting] = useState(false)
   const [error, setError] = useState('')
-  const version = apkVersion()
 
   useEffect(() => {
     let active = true
@@ -80,15 +71,27 @@ export function Settings({ onBack }: { onBack: () => void }) {
   }
 
   async function testCapabilities() {
-    setBusy(true)
+    if (testing) return
+    setTesting(true)
+    setCapability(null)
     setError('')
+    let timer = 0
     try {
-      const result = await api.testAICapabilities(ai)
-      setCapability(result.ok ? t('settings.connected') : t('settings.connectionIssue'))
+      const result = await Promise.race([
+        api.testAICapabilities(ai),
+        new Promise<never>((_resolve, reject) => {
+          timer = window.setTimeout(() => reject(new Error('timeout')), 20_000)
+        }),
+      ])
+      setCapability({
+        ok: result.ok,
+        text: result.ok ? t('mobile.aiTestOk') : t('mobile.aiTestFail'),
+      })
     } catch {
-      setCapability(t('settings.connectionIssue'))
+      setCapability({ ok: false, text: t('mobile.aiTestFail') })
     } finally {
-      setBusy(false)
+      window.clearTimeout(timer)
+      setTesting(false)
     }
   }
 
@@ -177,21 +180,25 @@ export function Settings({ onBack }: { onBack: () => void }) {
                 <button
                   type="button"
                   className="btn btn-secondary"
-                  disabled={busy}
+                  disabled={busy || testing}
                   onClick={() => void testCapabilities()}
                 >
-                  {t('mobile.testAi')}
+                  {testing ? t('mobile.aiTesting') : t('mobile.testAi')}
                 </button>
                 <button
                   type="button"
                   className="btn btn-primary"
-                  disabled={busy}
+                  disabled={busy || testing}
                   onClick={() => void saveAI()}
                 >
                   {t('common.save')}
                 </button>
               </div>
-              {capability ? <p className="section-note">{capability}</p> : null}
+              {capability ? (
+                <p className={capability.ok ? 'form-success' : 'form-error'}>
+                  {capability.text}
+                </p>
+              ) : null}
             </div>
           </div>
         </div>
@@ -215,39 +222,6 @@ export function Settings({ onBack }: { onBack: () => void }) {
               </div>
             </div>
             <div className="set-note">{t('settings.notifyFootnote')}</div>
-          </div>
-        </div>
-
-        <div className="set-group">
-          <p className="set-group-title">{t('settings.aboutTitle')}</p>
-          <div className="set-card">
-            <div className="set-body">
-              <p className="section-note" style={{ margin: 0 }}>
-                {t('settings.aboutBody')}
-              </p>
-            </div>
-            <div className="set-row">
-              <div className="label">
-                <strong>{t('mobile.version')}</strong>
-                <span>{t('mobile.androidPackage')}</span>
-              </div>
-              <div className="control">
-                <b className="version-value">{version}</b>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="set-group">
-          <p className="set-group-title">{t('settings.privacyTitle')}</p>
-          <div className="set-card">
-            <div className="set-body">
-              <p className="section-note" style={{ margin: 0 }}>
-                {t('settings.privacyIntro')}
-                <br />
-                {t('settings.privacyBody')}
-              </p>
-            </div>
           </div>
         </div>
       </div>

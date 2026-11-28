@@ -15,12 +15,14 @@ export function ModalHost({
   onSaved,
   notify,
   onAskAi,
+  registerBack,
 }: {
   modal: ModalState
   onClose: () => void
   onSaved: () => void
   notify: (message: string) => void
   onAskAi: (instrumentId: number) => void
+  registerBack: (handler: (() => void) | null) => void
 }) {
   const { t } = useTranslation()
 
@@ -64,6 +66,7 @@ export function ModalHost({
         portfolio={modal.portfolio}
         onClose={onClose}
         onSaved={onSaved}
+        registerBack={registerBack}
       />
     )
   }

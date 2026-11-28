@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { api } from '../../src/crazygame/api'
@@ -30,7 +30,12 @@ export default function App() {
   const [refreshKey, setRefreshKey] = useState(0)
   const [alertTab, setAlertTab] = useState<AlertTab>('targets')
   const [aiPreset, setAiPreset] = useState<number | undefined>(undefined)
+  const modalBackRef = useRef<(() => void) | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+
+  const registerModalBack = useCallback((handler: (() => void) | null) => {
+    modalBackRef.current = handler
+  }, [])
 
   const bump = useCallback(() => setRefreshKey((value) => value + 1), [])
 
@@ -86,7 +91,8 @@ export default function App() {
       if (event.defaultPrevented) return
       if (modal) {
         event.preventDefault()
-        setModal(null)
+        if (modalBackRef.current) modalBackRef.current()
+        else setModal(null)
         return
       }
       if (stack.length) {
@@ -98,8 +104,12 @@ export default function App() {
     return () => window.removeEventListener('crazygame:back', onBack)
   }, [modal, stack.length])
 
-  useEffect(() => {
-    scrollRef.current?.scrollTo({ top: 0 })
+  useLayoutEffect(() => {
+    const element = scrollRef.current
+    if (!element) return
+    element.scrollTop = 0
+    element.style.setProperty('--nav-p', '0')
+    element.classList.remove('is-scrolled')
   }, [tab, stack.length])
 
   useEffect(() => {
@@ -168,7 +178,6 @@ export default function App() {
       <Overview
         onOpenPortfolio={(id) => push({ view: 'portfolioDetail', id })}
         onOpenMessages={openMessages}
-        onNewPortfolio={() => openModal({ type: 'newPortfolio' })}
         onOpenSettings={() => push({ view: 'settings' })}
       />
     )
@@ -254,6 +263,7 @@ export default function App() {
             <ModalHost
               modal={modal}
               onClose={closeModal}
+              registerBack={registerModalBack}
               onSaved={() => {
                 bump()
                 refreshUnread()

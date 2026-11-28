@@ -207,24 +207,14 @@ export function Alerts({
         title={t('alerts.title')}
         subtitle={t('alerts.subtitle')}
         actions={
-          <>
-            <button
-              type="button"
-              className="icon-btn accent"
-              onClick={() => openModal({ type: 'alertForm' })}
-              aria-label={t('alerts.create')}
-            >
-              <Plus size={18} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={onOpenSettings}
-              aria-label={t('nav.settings')}
-            >
-              <Settings size={18} />
-            </button>
-          </>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onOpenSettings}
+            aria-label={t('nav.settings')}
+          >
+            <Settings size={18} />
+          </button>
         }
       />
       <div className="page">
@@ -251,45 +241,55 @@ export function Alerts({
 
         {tab === 'targets' ? (
           rules.length ? (
-            rules.map((rule) => (
-              <div className="alert-rule" key={rule.id}>
-                <div className="alert-rule-top">
-                  <strong>{rule.instrument_name || rule.name}</strong>
-                  <MarketTag market={rule.market} assetType={rule.asset_type} />
-                  <Switch
-                    checked={rule.enabled}
-                    onChange={(next) => void toggleRule(rule, next)}
-                    ariaLabel={t('alerts.rules')}
-                  />
+            <>
+              {rules.map((rule) => (
+                <div className="alert-rule" key={rule.id}>
+                  <div className="alert-rule-top">
+                    <strong>{rule.instrument_name || rule.name}</strong>
+                    <MarketTag market={rule.market} assetType={rule.asset_type} />
+                    <Switch
+                      checked={rule.enabled}
+                      onChange={(next) => void toggleRule(rule, next)}
+                      ariaLabel={t('alerts.rules')}
+                    />
+                  </div>
+                  <div className="alert-rule-cond">
+                    {rule.metric === 'price' ? t('alerts.metricPrice') : t('alerts.metricChange')}{' '}
+                    {rule.direction === 'above' ? t('alerts.above') : t('alerts.below')}{' '}
+                    <span>{rule.threshold}</span>
+                  </div>
+                  <div className="alert-meta">
+                    <span className="tag soft">{frequencyLabel(rule)}</span>
+                    {rule.market_hours_only ? (
+                      <span className="tag soft">{t('alerts.marketHoursOnly')}</span>
+                    ) : null}
+                    <span className="tag soft">{channelSummary(rule.channel_ids)}</span>
+                  </div>
+                  <div className="alert-rule-foot">
+                    <span className={`state ${rule.enabled ? '' : 'off'}`}>
+                      <i />
+                      {rule.enabled ? t('alerts.monitoring') : t('alerts.paused')}
+                    </span>
+                    <span className="spacer" />
+                    <button
+                      type="button"
+                      className="text-btn"
+                      onClick={() => openModal({ type: 'ruleMenu', rule })}
+                    >
+                      {t('mobile.manage')}
+                    </button>
+                  </div>
                 </div>
-                <div className="alert-rule-cond">
-                  {rule.metric === 'price' ? t('alerts.metricPrice') : t('alerts.metricChange')}{' '}
-                  {rule.direction === 'above' ? t('alerts.above') : t('alerts.below')}{' '}
-                  <span>{rule.threshold}</span>
-                </div>
-                <div className="alert-meta">
-                  <span className="tag soft">{frequencyLabel(rule)}</span>
-                  {rule.market_hours_only ? (
-                    <span className="tag soft">{t('alerts.marketHoursOnly')}</span>
-                  ) : null}
-                  <span className="tag soft">{channelSummary(rule.channel_ids)}</span>
-                </div>
-                <div className="alert-rule-foot">
-                  <span className={`state ${rule.enabled ? '' : 'off'}`}>
-                    <i />
-                    {rule.enabled ? t('alerts.monitoring') : t('alerts.paused')}
-                  </span>
-                  <span className="spacer" />
-                  <button
-                    type="button"
-                    className="text-btn"
-                    onClick={() => openModal({ type: 'ruleMenu', rule })}
-                  >
-                    {t('mobile.manage')}
-                  </button>
-                </div>
-              </div>
-            ))
+              ))}
+              <button
+                type="button"
+                className="new-card"
+                onClick={() => openModal({ type: 'alertForm' })}
+              >
+                <Plus size={15} />
+                {t('alerts.create')}
+              </button>
+            </>
           ) : (
             <EmptyState
               title={t('alerts.noRules')}

@@ -52,10 +52,12 @@ export function TradeSheet({
   portfolio,
   onClose,
   onSaved,
+  registerBack,
 }: {
   portfolio: PortfolioSummary
   onClose: () => void
   onSaved: () => void
+  registerBack: (handler: (() => void) | null) => void
 }) {
   const { t, i18n } = useTranslation()
   const { openModal, notify } = useMobile()
@@ -139,14 +141,23 @@ export function TradeSheet({
   }, [pickerQuery, pickerOpen])
 
   useEffect(() => {
-    const onBack = (event: Event) => {
-      if (!staged.length) return
-      event.preventDefault()
-      setCloseGuard(true)
-    }
-    window.addEventListener('crazygame:back', onBack)
-    return () => window.removeEventListener('crazygame:back', onBack)
-  }, [staged.length])
+    registerBack(() => {
+      if (pickerOpen) {
+        setPickerOpen(false)
+        return
+      }
+      if (closeGuard) {
+        setCloseGuard(false)
+        return
+      }
+      if (staged.length) {
+        setCloseGuard(true)
+        return
+      }
+      onClose()
+    })
+    return () => registerBack(null)
+  }, [registerBack, pickerOpen, closeGuard, staged.length, onClose])
 
   const fixedScope: PortfolioScope | null =
     detail && detail.trades.length ? detail.scope : null
