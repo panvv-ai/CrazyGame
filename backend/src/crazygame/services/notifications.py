@@ -1,6 +1,19 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime
+
+# lark_md 只支持行内语法，标题、表格、引用、代码块都要先拆成卡片元素。
+_HEADING_RE = re.compile(r"^#{1,6}\s+(.*)$")
+_BULLET_RE = re.compile(r"^\s*[-*+]\s+(.*)$")
+_ORDERED_RE = re.compile(r"^\s*(\d+)[.)]\s+(.*)$")
+_QUOTE_RE = re.compile(r"^\s*>\s?(.*)$")
+_TABLE_ROW_RE = re.compile(r"^\s*\|(.+)\|\s*$")
+_TABLE_RULE_RE = re.compile(r"^\s*\|[\s:\-|]+\|\s*$")
+_RULE_RE = re.compile(r"^\s*([-*_])(\s*\1){2,}\s*$")
+_FENCE_RE = re.compile(r"^\s*```")
+_MAX_BLOCKS = 40
+_MAX_CHARS = 4000
 
 
 def _display_timestamp(value: str) -> str:
@@ -43,14 +56,133 @@ def render_alert_message(rule_name: str, quote: dict, language: str) -> dict[str
     return {"title": title, "body": "\n".join(lines)}
 
 
+def _inline(text: str) -> str:
+    """去掉 lark_md 不认识的代码标记，保留加粗、斜体与链接。"""
+    return text.replace("`", "").strip()
+
+
+def _table_line(row: str) -> str:
+    cells = [cell.strip() for cell in row.strip().strip("|").split("|")]
+    return " · ".join(cell for cell in cells if cell)
+
+
+def markdown_to_card_elements(markdown: str) -> list[dict]:
+    """把 Markdown 转成飞书卡片元素：标题转加粗、表格转逐行文本。
+
+    lark_md 只解析行内语法，直接塞整篇 Markdown 会把 `##`、`|`、反引号原样打出来。
+    """
+    blocks: list[dict] = []
+    buffer: list[str] = []
+    kind = ""
+    in_code = False
+
+    def flush() -> None:
+        nonlocal buffer, kind
+        if buffer:
+            content = "\n".join(buffer).strip()
+            if content:
+                blocks.append(
+                    {"tag": "div", "text": {"tag": "lark_md", "content": content}}
+                )
+        buffer = []
+        kind = ""
+
+    for raw in markdown.splitlines():
+        stripped = raw.strip()
+        if _FENCE_RE.match(stripped):
+            flush()
+            in_code = not in_code
+            continue
+        if in_code:
+            if kind != "code":
+                flush()
+                kind = "code"
+            buffer.append(_inline(raw))
+            continue
+        if not stripped:
+            flush()
+            continue
+        if _RULE_RE.match(stripped):
+            flush()
+            blocks.append({"tag": "hr"})
+            continue
+        heading = _HEADING_RE.match(stripped)
+        if heading:
+            flush()
+            blocks.append(
+                {
+                    "tag": "div",
+                    "text": {
+                        "tag": "lark_md",
+                        "content": f"**{_inline(heading.group(1))}**",
+                    },
+                }
+            )
+            continue
+        if _TABLE_ROW_RE.match(stripped):
+            if _TABLE_RULE_RE.match(stripped):
+                continue
+            if kind != "table":
+                flush()
+                kind = "table"
+            buffer.append(_table_line(stripped))
+            continue
+        quote = _QUOTE_RE.match(stripped)
+        if quote:
+            if kind != "quote":
+                flush()
+                kind = "quote"
+            buffer.append(_inline(quote.group(1)))
+            continue
+        bullet = _BULLET_RE.match(stripped)
+        if bullet:
+            if kind != "list":
+                flush()
+                kind = "list"
+            buffer.append(f"• {_inline(bullet.group(1))}")
+            continue
+        ordered = _ORDERED_RE.match(stripped)
+        if ordered:
+            if kind != "list":
+                flush()
+                kind = "list"
+            buffer.append(f"{ordered.group(1)}. {_inline(ordered.group(2))}")
+            continue
+        if kind != "para":
+            flush()
+            kind = "para"
+        buffer.append(_inline(stripped))
+    flush()
+
+    kept: list[dict] = []
+    used = 0
+    truncated = False
+    for block in blocks:
+        if block["tag"] == "hr":
+            if len(kept) < _MAX_BLOCKS:
+                kept.append(block)
+            continue
+        content = block["text"]["content"]
+        if len(kept) >= _MAX_BLOCKS or used + len(content) > _MAX_CHARS:
+            truncated = True
+            break
+        kept.append(block)
+        used += len(content)
+    if truncated:
+        kept.append(
+            {
+                "tag": "div",
+                "text": {"tag": "lark_md", "content": "…完整内容请在应用内查看"},
+            }
+        )
+    if not kept:
+        kept.append({"tag": "div", "text": {"tag": "lark_md", "content": ""}})
+    return kept
+
+
 def build_feishu_payload(title: str, body: str, url: str = "") -> dict:
-    """构造飞书交互卡片；有应用地址时附带可点击按钮。"""
-    elements = [
-        {
-            "tag": "div",
-            "text": {"tag": "lark_md", "content": body},
-        }
-    ]
+    """构造飞书交互卡片；正文按卡片元素渲染，有应用地址时附带可点击按钮。"""
+    elements = markdown_to_card_elements(body)
     if url:
         elements.append(
             {
@@ -58,7 +190,7 @@ def build_feishu_payload(title: str, body: str, url: str = "") -> dict:
                 "actions": [
                     {
                         "tag": "button",
-                        "text": {"tag": "plain_text", "content": "打开盯盘侠"},
+                        "text": {"tag": "plain_text", "content": "打开 CrazyGame"},
                         "url": url,
                         "type": "primary",
                     }
