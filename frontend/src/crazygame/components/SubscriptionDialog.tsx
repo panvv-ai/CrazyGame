@@ -168,6 +168,8 @@ export function SubscriptionDialog({
                 channels={channels}
                 selected={channelIds}
                 onToggle={toggleChannel}
+                disabled={!pushEnabled}
+                disabledHint={t('subscription.enablePushFirst')}
               />
             </div>
             {channels.length === 0 ? (

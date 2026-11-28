@@ -462,11 +462,25 @@ export function AlertsPage() {
             {!portfolios.length ? (
               <p className="overview-placeholder">{t('portfolios.empty')}</p>
             ) : null}
-            <div className="ar-list">
+            <div className="subscription-list">
               {portfolios.map((item) => (
-                <div className="ar-card" key={item.id}>
-                  <div className="ar-line">
+                <div
+                  className="subscription-item"
+                  key={item.id}
+                  data-testid="subscription-item"
+                >
+                  <div className="subscription-item-main">
                     <strong>{item.name}</strong>
+                    {item.report_subscribed ? (
+                      <span className="subscription-item-meta">
+                        {subscriptionSummary(item)} ·{' '}
+                        {t('subscription.reportTimeShort', {
+                          time: item.subscription?.report_time ?? '16:30',
+                        })}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="subscription-item-actions">
                     <label className="pf-switch">
                       <input
                         type="checkbox"
@@ -491,16 +505,6 @@ export function AlertsPage() {
                       </button>
                     ) : null}
                   </div>
-                  {item.report_subscribed ? (
-                    <div className="ar-meta">
-                      <span>{subscriptionSummary(item)}</span>
-                      <span>
-                        {t('subscription.reportTimeShort', {
-                          time: item.subscription?.report_time ?? '16:30',
-                        })}
-                      </span>
-                    </div>
-                  ) : null}
                 </div>
               ))}
             </div>

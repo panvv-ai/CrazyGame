@@ -516,12 +516,31 @@ describe('PortfoliosPage', () => {
     mockAll({ summary: subscribedSummary, detail: subscribedDetail })
     renderPage()
 
-    fireEvent.click(await screen.findByTestId('subscription-config'))
+    const configButton = await screen.findByTestId('subscription-config')
+    expect(configButton.textContent).toContain(i18n.t('subscription.configure'))
+    fireEvent.click(configButton)
 
     expect(await screen.findByTestId('subscription-dialog')).toBeInTheDocument()
     expect(screen.getByTestId('subscription-in-app').textContent).toContain(
       i18n.t('common.inAppOnly')
     )
+  })
+
+  it('disables external channels until push is enabled', async () => {
+    mockAll({ summary: subscribedSummary, detail: subscribedDetail })
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('subscription-config'))
+    const chip = await screen.findByTestId('channel-chip')
+    expect(chip.getAttribute('aria-disabled')).toBe('true')
+    expect(chip.parentElement?.getAttribute('data-tip')).toBe(
+      i18n.t('subscription.enablePushFirst')
+    )
+    fireEvent.click(chip)
+    expect(chip.getAttribute('aria-pressed')).toBe('false')
+
+    fireEvent.click(screen.getByTestId('subscription-push-toggle'))
+    expect(screen.getByTestId('channel-chip').getAttribute('aria-disabled')).toBeNull()
   })
 
   it('saves push channels and frequency from the subscription dialog', async () => {

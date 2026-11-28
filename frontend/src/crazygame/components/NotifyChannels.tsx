@@ -38,26 +38,36 @@ export function ChannelChips({
   channels,
   selected,
   onToggle,
+  disabled = false,
+  disabledHint,
 }: {
   channels: NotifyChannel[]
   selected: number[]
   onToggle: (id: number) => void
+  disabled?: boolean
+  disabledHint?: string
 }) {
   return (
     <>
       {channels.map((channel) => {
         const on = selected.includes(channel.id)
         return (
-          <button
+          <span
             key={channel.id}
-            type="button"
-            className={`chip ${on ? 'is-on' : ''}`}
-            aria-pressed={on}
-            data-testid="channel-chip"
-            onClick={() => onToggle(channel.id)}
+            className="chip-wrap"
+            data-tip={disabled ? disabledHint : undefined}
           >
-            {channel.name}
-          </button>
+            <button
+              type="button"
+              className={`chip ${on ? 'is-on' : ''} ${disabled ? 'is-disabled' : ''}`}
+              aria-pressed={on}
+              aria-disabled={disabled || undefined}
+              data-testid="channel-chip"
+              onClick={disabled ? undefined : () => onToggle(channel.id)}
+            >
+              {channel.name}
+            </button>
+          </span>
         )
       })}
     </>
