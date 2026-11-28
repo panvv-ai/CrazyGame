@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -9,7 +10,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from src.crazygame.api.dependencies import get_session
-from src.crazygame.domain.models import AppSetting, Portfolio, PortfolioReport
+from src.crazygame.domain.models import (
+    AppSetting,
+    NotifyChannel,
+    Portfolio,
+    PortfolioReport,
+)
 from src.crazygame.services.ai import resolve_runtime_ai_client
 from src.crazygame.services.instruments import upsert_instrument
 from src.crazygame.services.portfolio_report import (
@@ -59,10 +65,23 @@ class PortfolioOrder(BaseModel):
     item_ids: list[int] = []
 
 
+class SubscriptionUpdate(BaseModel):
+    push_enabled: bool = False
+    channel_ids: list[int] = []
+    frequency_days: int = 1
+
+
+SUPPORTED_FREQUENCY_DAYS = {1, 2, 7, 30}
+
+
 def _service(request: Request) -> PortfolioService:
+    config = request.app.state.config
     return PortfolioService(
         session_factory=request.app.state.session_factory,
         quote_service=request.app.state.quote_service,
+        report_time=(
+            f"{config.portfolio_report_hour:02d}:{config.portfolio_report_minute:02d}"
+        ),
     )
 
 
@@ -131,6 +150,39 @@ def create_portfolio(
 @router.get("/{portfolio_id}")
 def get_portfolio(portfolio_id: int, request: Request, db=Depends(get_session)):
     return _service(request).detail(db, _portfolio(db, portfolio_id))
+
+
+@router.put("/{portfolio_id}/subscription")
+def update_subscription(
+    portfolio_id: int,
+    payload: SubscriptionUpdate,
+    request: Request,
+    db=Depends(get_session),
+):
+    portfolio = _portfolio(db, portfolio_id)
+    if not portfolio.report_subscribed:
+        raise HTTPException(422, detail={"code": "not_subscribed"})
+    if payload.frequency_days not in SUPPORTED_FREQUENCY_DAYS:
+        raise HTTPException(422, detail={"code": "unsupported_frequency"})
+
+    channel_ids = sorted({int(item) for item in payload.channel_ids})
+    if channel_ids:
+        channels = db.scalars(
+            select(NotifyChannel).where(NotifyChannel.id.in_(channel_ids))
+        ).all()
+        if len(channels) != len(channel_ids):
+            raise HTTPException(422, detail={"code": "channel_unavailable"})
+        if payload.push_enabled and any(not channel.enabled for channel in channels):
+            raise HTTPException(422, detail={"code": "channel_unavailable"})
+    if payload.push_enabled and not channel_ids:
+        raise HTTPException(422, detail={"code": "push_channel_required"})
+
+    portfolio.report_push_enabled = payload.push_enabled
+    portfolio.report_push_channel_ids = json.dumps(channel_ids)
+    portfolio.report_push_frequency_days = payload.frequency_days
+    db.commit()
+    db.refresh(portfolio)
+    return _service(request).summary(db, portfolio)
 
 
 @router.put("/{portfolio_id}")

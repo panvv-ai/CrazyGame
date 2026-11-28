@@ -11,9 +11,13 @@ router = APIRouter()
 
 
 def _service(request: Request) -> PortfolioService:
+    config = request.app.state.config
     return PortfolioService(
         session_factory=request.app.state.session_factory,
         quote_service=request.app.state.quote_service,
+        report_time=(
+            f"{config.portfolio_report_hour:02d}:{config.portfolio_report_minute:02d}"
+        ),
     )
 
 

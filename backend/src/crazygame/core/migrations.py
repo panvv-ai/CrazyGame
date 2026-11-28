@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import date, datetime
 
 from sqlalchemy import text
@@ -101,6 +102,62 @@ def normalize_watchlist_order(connection) -> None:
         text(
             "INSERT INTO app_settings (key, value, updated_at) "
             "VALUES ('watchlist_order_v2', 'true', :updated_at)"
+        ),
+        {"updated_at": _now()},
+    )
+
+
+def migrate_portfolio_subscriptions(connection) -> None:
+    """把旧的全局日报推送设置一次性迁移为每个组合的订阅配置。
+
+    旧总开关 `enabled=false` 视为“不要推送”：迁移后订阅保留，但推送关闭。
+    迁移完成后写入标记，后续不再读取旧的 daily_review 设置。
+    """
+    if not (_has_table(connection, "portfolios") and _has_table(connection, "app_settings")):
+        return
+    marker = connection.execute(
+        text("SELECT value FROM app_settings WHERE key = 'portfolio_subscription_v1'")
+    ).first()
+    if marker is not None:
+        return
+
+    channel_ids: list[int] = []
+    enabled = True
+    row = connection.execute(
+        text("SELECT value FROM app_settings WHERE key = 'daily_review'")
+    ).first()
+    if row is not None and row[0]:
+        try:
+            value = json.loads(row[0])
+        except (TypeError, json.JSONDecodeError):
+            value = {}
+        if isinstance(value, dict):
+            channel_ids = [
+                int(item)
+                for item in value.get("channel_ids", [])
+                if isinstance(item, int)
+            ]
+            enabled = bool(value.get("enabled", True))
+
+    push_enabled = bool(channel_ids) and enabled
+    connection.execute(
+        text(
+            "UPDATE portfolios SET "
+            "report_push_enabled = :push_enabled, "
+            "report_push_channel_ids = :channel_ids, "
+            "report_push_frequency_days = 1, "
+            "report_last_pushed_on = NULL "
+            "WHERE report_subscribed = 1"
+        ),
+        {
+            "push_enabled": 1 if push_enabled else 0,
+            "channel_ids": json.dumps(channel_ids),
+        },
+    )
+    connection.execute(
+        text(
+            "INSERT INTO app_settings (key, value, updated_at) "
+            "VALUES ('portfolio_subscription_v1', 'true', :updated_at)"
         ),
         {"updated_at": _now()},
     )

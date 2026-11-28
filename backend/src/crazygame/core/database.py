@@ -8,6 +8,7 @@ from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from src.crazygame.core.config import AppConfig
 from src.crazygame.core.migrations import (
     migrate_legacy_portfolios,
+    migrate_portfolio_subscriptions,
     normalize_watchlist_order,
 )
 from src.crazygame.domain.instruments import is_mainland_listed_fund_code
@@ -87,6 +88,25 @@ def ensure_schema(engine) -> None:
                     "REFERENCES portfolios(id) ON DELETE SET NULL"
                 )
             )
+
+        portfolio_columns = {
+            row[1]
+            for row in connection.execute(
+                text("PRAGMA table_info(portfolios)")
+            ).fetchall()
+        }
+        if portfolio_columns:
+            subscription_columns = {
+                "report_push_enabled": "BOOLEAN DEFAULT 0 NOT NULL",
+                "report_push_channel_ids": "TEXT DEFAULT '[]'",
+                "report_push_frequency_days": "INTEGER DEFAULT 1",
+                "report_last_pushed_on": "TEXT",
+            }
+            for name, ddl in subscription_columns.items():
+                if name not in portfolio_columns:
+                    connection.execute(
+                        text(f"ALTER TABLE portfolios ADD COLUMN {name} {ddl}")
+                    )
         listed_fund_ids = []
         for instrument_id, symbol in connection.execute(
             text("SELECT id, symbol FROM instruments")
@@ -131,4 +151,5 @@ def ensure_schema(engine) -> None:
 
         migrate_legacy_portfolios(connection)
         normalize_watchlist_order(connection)
+        migrate_portfolio_subscriptions(connection)
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
@@ -34,9 +35,10 @@ class PortfolioError(ValueError):
 class PortfolioService:
     """把交易流水换算成持仓、市值、盈亏与收益曲线。"""
 
-    def __init__(self, session_factory, quote_service):
+    def __init__(self, session_factory, quote_service, report_time: str = "16:30"):
         self.session_factory = session_factory
         self.quote_service = quote_service
+        self.report_time = report_time
         self._points_cache: dict[tuple[int, int], list] = {}
 
     def _daily_points(self, instrument, days: int) -> list:
@@ -126,6 +128,20 @@ class PortfolioService:
             portfolio.capital,
         )
 
+    def _subscription(self, portfolio: Portfolio) -> dict:
+        try:
+            channel_ids = json.loads(portfolio.report_push_channel_ids or "[]")
+        except (TypeError, ValueError):
+            channel_ids = []
+        return {
+            "in_app": True,
+            "push_enabled": bool(portfolio.report_push_enabled),
+            "channel_ids": channel_ids if isinstance(channel_ids, list) else [],
+            "frequency_days": portfolio.report_push_frequency_days or 1,
+            "last_pushed_on": portfolio.report_last_pushed_on,
+            "report_time": self.report_time,
+        }
+
     def _metrics(
         self,
         portfolio: Portfolio,
@@ -174,6 +190,7 @@ class PortfolioService:
             "currency": portfolio.currency,
             "capital": portfolio.capital,
             "report_subscribed": portfolio.report_subscribed,
+            "subscription": self._subscription(portfolio),
             "created_at": portfolio.created_at.isoformat(timespec="seconds"),
             "market_value": round(market_value, 2),
             "total_value": round(total_value, 2),

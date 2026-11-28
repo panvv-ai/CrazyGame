@@ -290,3 +290,97 @@ def test_watchlist_order_migration_sorts_newest_first(tmp_path: Path):
 
     items = client.get("/api/watchlist").json()["items"]
     assert [item["symbol"] for item in items] == ["AAPL", "600519"]
+
+
+def _prepare_subscription_migration(
+    client: TestClient, portfolio_id: int, daily_review: dict
+) -> None:
+    with client.app.state.session_factory() as db:
+        db.execute(
+            text("UPDATE portfolios SET report_subscribed = 1 WHERE id = :id"),
+            {"id": portfolio_id},
+        )
+        db.execute(
+            text(
+                "INSERT OR REPLACE INTO app_settings (key, value, updated_at) "
+                "VALUES ('daily_review', :value, '2026-11-28 00:00:00')"
+            ),
+            {"value": json.dumps(daily_review)},
+        )
+        db.execute(
+            text(
+                "DELETE FROM app_settings "
+                "WHERE key = 'portfolio_subscription_v1'"
+            )
+        )
+        db.commit()
+
+
+def test_portfolio_subscription_migration_moves_global_push(tmp_path: Path):
+    from src.crazygame.core.migrations import migrate_portfolio_subscriptions
+
+    client = make_client(tmp_path)
+    cn_id, _ = seed_instruments(client)
+    portfolio_id = client.post(
+        "/api/portfolios", json={"name": "订阅", "instrument_ids": [cn_id]}
+    ).json()["id"]
+    _prepare_subscription_migration(
+        client,
+        portfolio_id,
+        {"enabled": True, "channel_ids": [3, 4], "in_app": True},
+    )
+
+    engine = client.app.state.session_factory.kw["bind"]
+    with engine.begin() as connection:
+        migrate_portfolio_subscriptions(connection)
+    with engine.begin() as connection:
+        row = connection.execute(
+            text(
+                "SELECT report_push_enabled, report_push_channel_ids, "
+                "report_push_frequency_days FROM portfolios WHERE id = :id"
+            ),
+            {"id": portfolio_id},
+        ).first()
+    assert row == (1, "[3, 4]", 1)
+
+    with engine.begin() as connection:
+        connection.execute(
+            text("UPDATE portfolios SET report_push_enabled = 0 WHERE id = :id"),
+            {"id": portfolio_id},
+        )
+        migrate_portfolio_subscriptions(connection)
+        again = connection.execute(
+            text(
+                "SELECT report_push_enabled FROM portfolios WHERE id = :id"
+            ),
+            {"id": portfolio_id},
+        ).scalar()
+    assert again == 0
+
+
+def test_portfolio_subscription_migration_honors_disabled_global_push(tmp_path: Path):
+    from src.crazygame.core.migrations import migrate_portfolio_subscriptions
+
+    client = make_client(tmp_path)
+    cn_id, _ = seed_instruments(client)
+    portfolio_id = client.post(
+        "/api/portfolios", json={"name": "订阅", "instrument_ids": [cn_id]}
+    ).json()["id"]
+    _prepare_subscription_migration(
+        client,
+        portfolio_id,
+        {"enabled": False, "channel_ids": [3], "in_app": True},
+    )
+
+    engine = client.app.state.session_factory.kw["bind"]
+    with engine.begin() as connection:
+        migrate_portfolio_subscriptions(connection)
+    with engine.begin() as connection:
+        row = connection.execute(
+            text(
+                "SELECT report_subscribed, report_push_enabled, "
+                "report_push_channel_ids FROM portfolios WHERE id = :id"
+            ),
+            {"id": portfolio_id},
+        ).first()
+    assert row == (1, 0, "[3]")

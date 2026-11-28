@@ -57,6 +57,7 @@ def generate_portfolio_reports(app, *, now: datetime | None = None) -> list[dict
         portfolio_service=PortfolioService(
             session_factory=app.state.session_factory,
             quote_service=app.state.quote_service,
+            report_time=f"{config.portfolio_report_hour:02d}:{config.portfolio_report_minute:02d}",
         ),
         ai_client=ai,
     )

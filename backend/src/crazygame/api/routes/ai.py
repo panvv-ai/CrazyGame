@@ -308,6 +308,10 @@ def portfolio_report(portfolio_id: int, request: Request):
         portfolio_service=PortfolioService(
             session_factory=request.app.state.session_factory,
             quote_service=request.app.state.quote_service,
+            report_time=(
+                f"{request.app.state.config.portfolio_report_hour:02d}:"
+                f"{request.app.state.config.portfolio_report_minute:02d}"
+            ),
         ),
         ai_client=ai,
     )

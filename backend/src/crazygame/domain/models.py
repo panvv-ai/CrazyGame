@@ -273,6 +273,16 @@ class Portfolio(Base):
     currency: Mapped[str] = mapped_column(String(8), default="CNY")
     capital: Mapped[float | None] = mapped_column(Float, nullable=True)
     report_subscribed: Mapped[bool] = mapped_column(Boolean, default=False)
+    report_push_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="0"
+    )
+    report_push_channel_ids: Mapped[str] = mapped_column(
+        Text, default="[]", server_default="[]"
+    )
+    report_push_frequency_days: Mapped[int] = mapped_column(
+        Integer, default=1, server_default="1"
+    )
+    report_last_pushed_on: Mapped[str | None] = mapped_column(String(10), nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     trades: Mapped[list[PortfolioTrade]] = relationship(
