@@ -17,6 +17,7 @@ vi.mock('../api', () => ({
     markRead: vi.fn(),
     markAllRead: vi.fn(),
     watchlistQuotes: vi.fn(),
+    channels: vi.fn(),
     createAlert: vi.fn(),
     setAlertEnabled: vi.fn(),
     removeAlert: vi.fn(),
@@ -123,6 +124,7 @@ function mockAll(overrides: { inbox?: unknown; portfolio?: unknown } = {}) {
     ],
   } as never)
   vi.mocked(api.createAlert).mockResolvedValue({} as never)
+  vi.mocked(api.channels).mockResolvedValue({ items: [] } as never)
   vi.mocked(api.setAlertEnabled).mockResolvedValue({} as never)
   vi.mocked(api.removeAlert).mockResolvedValue({ ok: true } as never)
 }
@@ -166,6 +168,35 @@ describe('AlertsPage', () => {
     const rows = await screen.findAllByTestId('inbox-row')
     const unread = rows.filter((row) => row.dataset.unread === 'true')
     expect(unread).toHaveLength(1)
+  })
+
+  it('opens a report message as rendered markdown', async () => {
+    mockAll({
+      inbox: {
+        items: [
+          {
+            id: 9,
+            kind: 'report',
+            title: 'Steady core · 2026-11-28 日报',
+            summary: '今日 +1.00',
+            body: '## 持仓复盘\n\n- **集中度很高**\n\n| 指标 | 数值 |\n|---|---:|\n| 市值 | 100 |\n',
+            ref_kind: 'portfolio',
+            ref_id: 1,
+            read_at: null,
+            created_at: '2026-11-28T16:30:00',
+          },
+        ],
+        unread_count: 1,
+      },
+    })
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('inbox-row'))
+
+    const body = await screen.findByTestId('report-body')
+    expect(body.querySelector('h2')?.textContent).toBe('持仓复盘')
+    expect(body.querySelector('strong')?.textContent).toBe('集中度很高')
+    expect(body.textContent).not.toContain('|---|')
   })
 
   it('clears the unread counter when everything is read', async () => {

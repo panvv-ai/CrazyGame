@@ -12,6 +12,7 @@ import type {
   WatchlistMover,
 } from '../types'
 import { NewBadge } from './NewBadge'
+import { MarkdownReport } from './MarkdownReport'
 import { ScopeTag } from './ScopeTag'
 
 function CardShell({
@@ -230,15 +231,6 @@ export function RankingCard() {
   )
 }
 
-function firstParagraph(markdown: string): string {
-  return (
-    markdown
-      .split('\n')
-      .map((line) => line.trim())
-      .find((line) => line && !line.startsWith('#') && !line.startsWith('>')) ?? ''
-  )
-}
-
 export function InsightCard() {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -284,7 +276,9 @@ export function InsightCard() {
       subtitle={t('overview.insightSub')}
       testId="insight-card"
     >
-      <p className="insight-lead">{firstParagraph(data.content_markdown)}</p>
+      <div className="insight-markdown" data-testid="insight-markdown">
+        <MarkdownReport content={data.content_markdown} />
+      </div>
       <div className="insight-meta">
         <span>{data.model_label || 'CrazyGame'}</span>
         <span>·</span>

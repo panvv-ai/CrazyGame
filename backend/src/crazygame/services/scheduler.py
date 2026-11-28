@@ -8,11 +8,12 @@ from zoneinfo import ZoneInfo
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from src.crazygame.core.calendar import is_trading_day
-from src.crazygame.domain.models import AppSetting, InboxMessage, Portfolio
+from src.crazygame.domain.models import AppSetting, Portfolio
 from src.crazygame.services.ai import resolve_runtime_ai_client
 from src.crazygame.services.alert_service import AlertScanner, DeliveryWorker
 from src.crazygame.services.portfolio_report import PortfolioReportService
 from src.crazygame.services.portfolio_service import PortfolioService
+from src.crazygame.services.report_delivery import publish_report
 
 
 def _language(session_factory) -> str:
@@ -68,21 +69,16 @@ def generate_portfolio_reports(app, *, now: datetime | None = None) -> list[dict
         with app.state.session_factory() as db:
             portfolio = db.get(Portfolio, result["portfolio_id"])
             name = portfolio.name if portfolio is not None else "组合"
-            db.add(
-                InboxMessage(
-                    kind="report",
-                    title=f"{name} · {result['trade_date']} 日报",
-                    summary=(
-                        f"今日 {payload.get('day_pnl', 0):+.2f}"
-                        f"（{(payload.get('day_pnl_pct') or 0):+.2f}%），"
-                        f"连续正收益 {payload.get('streak', 0)} 天"
-                    ),
-                    body=result.get("content_markdown", ""),
-                    ref_kind="portfolio",
-                    ref_id=result["portfolio_id"],
-                )
-            )
-            db.commit()
+        result["delivery"] = publish_report(
+            session_factory=app.state.session_factory,
+            secret_box=app.state.secret_box,
+            sender=app.state.notification_sender,
+            portfolio_id=result["portfolio_id"],
+            portfolio_name=name,
+            trade_date=result["trade_date"],
+            content_markdown=result.get("content_markdown", ""),
+            payload=payload,
+        )
     return results
 
 

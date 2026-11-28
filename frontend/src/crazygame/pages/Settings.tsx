@@ -4,8 +4,9 @@ import { ChevronLeft, Menu } from 'lucide-react'
 
 import { api } from '../api'
 import { changeLanguage } from '../i18n'
+import { ChannelChips, ChannelManager } from '../components/NotifyChannels'
 import { PageHeader } from '../components/ui'
-import type { AISettings, AppSettings } from '../types'
+import type { AISettings, AppSettings, NotifyChannel } from '../types'
 
 const NAV_KEY = 'crazygame.settings.nav'
 
@@ -33,6 +34,8 @@ export function SettingsPage() {
     () => window.localStorage.getItem(NAV_KEY) === 'collapsed'
   )
   const [capability, setCapability] = useState<string>('')
+  const [channels, setChannels] = useState<NotifyChannel[]>([])
+  const [channelDialogOpen, setChannelDialogOpen] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -48,6 +51,12 @@ export function SettingsPage() {
       .version()
       .then((payload) => {
         if (active) setVersion(payload)
+      })
+      .catch(() => undefined)
+    api
+      .channels()
+      .then((payload) => {
+        if (active) setChannels(payload.items)
       })
       .catch(() => undefined)
     return () => {
@@ -97,6 +106,50 @@ export function SettingsPage() {
       setSettings(updated)
     } catch {
       setSettings(previous)
+    }
+  }
+
+  async function saveChannels(nextIds: number[], inApp: boolean) {
+    if (!settings) return
+    const previous = settings
+    const optimistic: AppSettings = {
+      ...settings,
+      daily_review_channel_ids: nextIds,
+      daily_review_in_app: inApp,
+    }
+    setSettings(optimistic)
+    try {
+      const updated = await api.updateSettings(optimistic)
+      setSettings(updated)
+    } catch {
+      setSettings(previous)
+    }
+  }
+
+  function toggleChannel(id: number) {
+    if (!settings) return
+    const current = settings.daily_review_channel_ids
+    const next = current.includes(id)
+      ? current.filter((item) => item !== id)
+      : [...current, id]
+    void saveChannels(next, settings.daily_review_in_app)
+  }
+
+  function toggleInApp() {
+    if (!settings) return
+    void saveChannels(
+      settings.daily_review_channel_ids,
+      !settings.daily_review_in_app
+    )
+  }
+
+  function handleChannelsChanged(next: NotifyChannel[]) {
+    setChannels(next)
+    if (!settings) return
+    const known = new Set(next.map((item) => item.id))
+    const kept = settings.daily_review_channel_ids.filter((id) => known.has(id))
+    if (kept.length !== settings.daily_review_channel_ids.length) {
+      void saveChannels(kept, settings.daily_review_in_app)
     }
   }
 
@@ -273,9 +326,28 @@ export function SettingsPage() {
                   <span>{t('settings.channelHint')}</span>
                 </div>
                 <div className="control">
-                  <span className="chip is-on">{t('settings.inApp')}</span>
-                  <span className="chip">{t('settings.feishu')}</span>
-                  <span className="chip">{t('settings.sms')}</span>
+                  <button
+                    type="button"
+                    className={`chip ${settings?.daily_review_in_app ? 'is-on' : ''}`}
+                    aria-pressed={Boolean(settings?.daily_review_in_app)}
+                    data-testid="channel-in-app"
+                    onClick={toggleInApp}
+                  >
+                    {t('settings.inApp')}
+                  </button>
+                  <ChannelChips
+                    channels={channels}
+                    selected={settings?.daily_review_channel_ids ?? []}
+                    onToggle={toggleChannel}
+                  />
+                  <button
+                    type="button"
+                    className="button button-ghost"
+                    data-testid="manage-channels"
+                    onClick={() => setChannelDialogOpen(true)}
+                  >
+                    {t('settings.manageChannels')}
+                  </button>
                 </div>
               </div>
             </div>
@@ -283,6 +355,13 @@ export function SettingsPage() {
               {t('settings.notifyFootnote')}
             </p>
           </section>
+
+          <ChannelManager
+            open={channelDialogOpen}
+            channels={channels}
+            onClose={() => setChannelDialogOpen(false)}
+            onChanged={handleChannelsChanged}
+          />
 
           <section className="glass-panel pf-card" id="set-about">
             <header className="overview-card-head">

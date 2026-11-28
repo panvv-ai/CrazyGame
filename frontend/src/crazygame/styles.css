@@ -2851,6 +2851,30 @@ strong {
   color: var(--color-ink-soft);
   line-height: 1.6;
 }
+.insight-markdown {
+  max-height: 16rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-size: 0.86rem;
+  line-height: 1.6;
+  color: var(--color-ink-soft);
+}
+.insight-markdown .markdown-report h1,
+.insight-markdown .markdown-report h2 {
+  font-size: 1rem;
+}
+.insight-markdown .markdown-report h3,
+.insight-markdown .markdown-report h4 {
+  font-size: 0.9rem;
+}
+.insight-markdown .markdown-report table {
+  width: 100%;
+}
+.channel-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
 .insight-meta {
   display: flex;
   gap: 0.4rem;

@@ -3,10 +3,13 @@ import { useTranslation } from 'react-i18next'
 
 import { api } from '../api'
 import { Dialog } from '../components/Dialog'
+import { MarkdownReport } from '../components/MarkdownReport'
+import { ChannelChips } from '../components/NotifyChannels'
 import { PageHeader } from '../components/ui'
 import type {
   AlertRule,
   InboxMessage,
+  NotifyChannel,
   PortfolioSummary,
   WatchlistItem,
 } from '../types'
@@ -25,17 +28,30 @@ export function AlertsPage() {
   const [direction, setDirection] = useState<'above' | 'below'>('above')
   const [threshold, setThreshold] = useState('')
   const [frequency, setFrequency] = useState<'daily' | '30m' | '1h' | '6h'>('daily')
+  const [openReport, setOpenReport] = useState<InboxMessage | null>(null)
+  const [channels, setChannels] = useState<NotifyChannel[]>([])
+  const [selectedChannels, setSelectedChannels] = useState<number[]>([])
 
   useEffect(() => {
     let active = true
-    Promise.all([api.alerts(), api.portfolios(), api.inbox(), api.watchlistQuotes()])
-      .then(([rulePayload, portfolioPayload, inboxPayload, watchlistPayload]) => {
+    Promise.all([
+      api.alerts(),
+      api.portfolios(),
+      api.inbox(),
+      api.watchlistQuotes(),
+      api.channels(),
+    ])
+      .then(([rulePayload, portfolioPayload, inboxPayload, watchlistPayload, channelPayload]) => {
         if (!active) return
         setRules(rulePayload.items)
         setPortfolios(portfolioPayload.items)
         setMessages(inboxPayload.items)
         setUnreadCount(inboxPayload.unread_count)
         setWatchlist(watchlistPayload.items)
+        setChannels(channelPayload.items)
+        setSelectedChannels(
+          channelPayload.items.filter((item) => item.enabled).map((item) => item.id)
+        )
         setInstrumentId(watchlistPayload.items[0]?.instrument_id ?? '')
       })
       .catch(() => undefined)
@@ -63,7 +79,7 @@ export function AlertsPage() {
         metric,
         direction,
         threshold: Number(threshold),
-        channel_ids: [],
+        channel_ids: selectedChannels,
         once_per_day: frequency === 'daily',
         market_hours_only: true,
         cooldown_minutes: FREQUENCY_MINUTES[frequency],
@@ -296,7 +312,12 @@ export function AlertsPage() {
                 className={`unread-row ${message.read_at ? '' : 'is-unread'}`}
                 data-testid="inbox-row"
                 data-unread={message.read_at ? 'false' : 'true'}
-                onClick={() => void markOne(message)}
+                onClick={() => {
+                  void markOne(message)
+                  if (message.kind === 'report' && message.body) {
+                    setOpenReport(message)
+                  }
+                }}
               >
                 {message.read_at ? null : <span className="mark" aria-hidden="true" />}
                 <span>
@@ -404,6 +425,24 @@ export function AlertsPage() {
                 <option value="6h">{t('alerts.frequency6h')}</option>
               </select>
             </div>
+            {channels.length ? (
+              <div className="pf-field">
+                <label>{t('settings.channelLabel')}</label>
+                <div className="channel-chips">
+                  <ChannelChips
+                    channels={channels}
+                    selected={selectedChannels}
+                    onToggle={(id) =>
+                      setSelectedChannels((current) =>
+                        current.includes(id)
+                          ? current.filter((item) => item !== id)
+                          : [...current, id]
+                      )
+                    }
+                  />
+                </div>
+              </div>
+            ) : null}
           </div>
           <footer className="pf-dialog-foot">
             <span className="hint">{t('portfolios.footHint')}</span>
@@ -426,6 +465,32 @@ export function AlertsPage() {
             </div>
           </footer>
         </div>
+      </Dialog>
+
+      <Dialog open={openReport !== null} onClose={() => setOpenReport(null)}>
+        {openReport ? (
+          <div className="pf-dialog" data-testid="report-dialog">
+            <header className="pf-dialog-head">
+              <div>
+                <h2>{openReport.title}</h2>
+                <p>{openReport.created_at.slice(0, 10)}</p>
+              </div>
+              <button
+                type="button"
+                className="pf-dialog-close"
+                aria-label={t('common.close')}
+                onClick={() => setOpenReport(null)}
+              >
+                ✕
+              </button>
+            </header>
+            <div className="pf-dialog-body">
+              <div className="insight-markdown" data-testid="report-body">
+                <MarkdownReport content={openReport.body} />
+              </div>
+            </div>
+          </div>
+        ) : null}
       </Dialog>
     </>
   )

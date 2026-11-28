@@ -1,16 +1,23 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from src.crazygame.api.dependencies import get_session
-from src.crazygame.domain.models import Portfolio, PortfolioReport
+from src.crazygame.domain.models import AppSetting, Portfolio, PortfolioReport
+from src.crazygame.services.ai import resolve_runtime_ai_client
 from src.crazygame.services.instruments import upsert_instrument
-from src.crazygame.services.portfolio_report import report_dict
+from src.crazygame.services.portfolio_report import (
+    PortfolioReportService,
+    report_dict,
+)
 from src.crazygame.services.portfolio_service import PortfolioError, PortfolioService
+from src.crazygame.services.report_delivery import publish_report
 
 router = APIRouter()
 
@@ -199,6 +206,63 @@ def report_by_date(portfolio_id: int, trade_date: str, db=Depends(get_session)):
     if row is None or row.status != "success":
         raise HTTPException(404, "report not found")
     return report_dict(row)
+
+
+class ReportRunPayload(BaseModel):
+    force: bool = True
+
+
+@router.post("/{portfolio_id}/report/run")
+def run_report(
+    portfolio_id: int,
+    request: Request,
+    payload: ReportRunPayload | None = None,
+    db=Depends(get_session),
+):
+    """立即生成当日日报，并按设置推送到应用内与已选渠道。"""
+    portfolio = _portfolio(db, portfolio_id)
+    config = request.app.state.config
+    today = datetime.now(ZoneInfo(config.app_timezone)).date()
+    language_row = db.get(AppSetting, "language")
+    language = language_row.value if language_row is not None and language_row.value else "zh-CN"
+
+    ai = resolve_runtime_ai_client(
+        session_factory=request.app.state.session_factory,
+        secret_box=request.app.state.secret_box,
+        fallback_base_url=config.ai_base_url,
+        fallback_api_key=config.ai_api_key,
+        fallback_model=config.ai_model,
+        fallback_vision_model=config.ai_vision_model,
+        runtime_client=request.app.state.ai,
+    )
+    service = PortfolioReportService(
+        session_factory=request.app.state.session_factory,
+        portfolio_service=_service(request),
+        ai_client=ai,
+    )
+    try:
+        result = service.generate_one(
+            portfolio_id,
+            today,
+            language=language,
+            force=True if payload is None else payload.force,
+        )
+    except Exception as error:
+        raise HTTPException(502, detail={"code": str(error) or "report_failed"}) from error
+    if result.get("status") != "success":
+        raise HTTPException(502, detail={"code": result.get("error") or "report_failed"})
+    if not result.get("cached"):
+        result["delivery"] = publish_report(
+            session_factory=request.app.state.session_factory,
+            secret_box=request.app.state.secret_box,
+            sender=request.app.state.notification_sender,
+            portfolio_id=portfolio_id,
+            portfolio_name=portfolio.name,
+            trade_date=result["trade_date"],
+            content_markdown=result.get("content_markdown", ""),
+            payload=result.get("payload") or {},
+        )
+    return result
 
 
 @router.get("/{portfolio_id}/trades")

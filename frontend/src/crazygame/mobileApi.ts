@@ -123,6 +123,7 @@ const defaultSettings: AppSettings = {
   ai: { base_url: 'https://api.openai.com/v1', api_key: '', model: '', vision_model: '' },
   news: { enabled: true, provider: 'eastmoney', api_key: '' },
   daily_review_channel_ids: [LOCAL_NOTIFICATION_CHANNEL_ID],
+  daily_review_in_app: true,
   daily_review_enabled: true,
 }
 

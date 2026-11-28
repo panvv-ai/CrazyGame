@@ -14,6 +14,7 @@ import {
 import { api } from '../api'
 import { DateField } from '../components/DateField'
 import { Dialog } from '../components/Dialog'
+import { MarkdownReport } from '../components/MarkdownReport'
 import { NewBadge } from '../components/NewBadge'
 import { ScopeTag } from '../components/ScopeTag'
 import { Button, PageHeader } from '../components/ui'
@@ -838,15 +839,9 @@ export function PortfoliosPage() {
                           {t('portfolios.fundEstimated')}
                         </span>
                       ) : null}
-                      <p className="insight-lead">
-                        {report.content_markdown
-                          .split('\n')
-                          .map((line) => line.trim())
-                          .find(
-                            (line) =>
-                              line && !line.startsWith('#') && !line.startsWith('>')
-                          )}
-                      </p>
+                      <div className="insight-markdown" data-testid="report-markdown">
+                        <MarkdownReport content={report.content_markdown} />
+                      </div>
                     </>
                   ) : (
                     <p className="overview-placeholder">{t('portfolios.noReportHint')}</p>

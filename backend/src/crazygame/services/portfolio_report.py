@@ -58,7 +58,14 @@ class PortfolioReportService:
                 )
         return results
 
-    def generate_one(self, portfolio_id: int, trade_date: date, *, language: str) -> dict:
+    def generate_one(
+        self,
+        portfolio_id: int,
+        trade_date: date,
+        *,
+        language: str,
+        force: bool = False,
+    ) -> dict:
         stamp = trade_date.isoformat()
         with self.session_factory() as db:
             row = db.scalar(
@@ -67,7 +74,7 @@ class PortfolioReportService:
                     PortfolioReport.trade_date == stamp,
                 )
             )
-            if row is not None and row.status == "success":
+            if row is not None and row.status == "success" and not force:
                 return {**report_dict(row), "cached": True}
 
             portfolio = db.get(Portfolio, portfolio_id)

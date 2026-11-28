@@ -138,6 +138,18 @@ export const api = {
     config: Record<string, unknown>
     enabled: boolean
   }) => request<NotifyChannel>('/channels', { method: 'POST', body: JSON.stringify(payload) }),
+  updateChannel: (
+    id: number,
+    payload: {
+      name?: string
+      config?: Record<string, unknown>
+      enabled?: boolean
+    }
+  ) =>
+    request<NotifyChannel>(`/channels/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
   removeChannel: (id: number) => request<{ ok: boolean }>(`/channels/${id}`, { method: 'DELETE' }),
   testChannel: (id: number) => request<{ ok: boolean }>(`/channels/${id}/test`, { method: 'POST' }),
   testChannelConfig: (payload: { type: 'feishu' | 'aliyun_sms'; config: Record<string, unknown> }) =>

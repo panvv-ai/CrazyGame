@@ -115,6 +115,7 @@ export interface AppSettings {
   ai: AISettings
   news: NewsSettings
   daily_review_channel_ids: number[]
+  daily_review_in_app: boolean
   daily_review_enabled: boolean
   disclaimer_dismissed?: boolean
 }

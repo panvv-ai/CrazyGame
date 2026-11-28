@@ -13,7 +13,7 @@ async function walk(directory) {
       continue
     }
     if (!/\.(ts|tsx)$/.test(entry.name)) continue
-    if (entry.name === 'i18n.ts' || entry.name.endsWith('.test.ts')) continue
+    if (entry.name === 'i18n.ts' || /\.test\.tsx?$/.test(entry.name)) continue
     const source = await readFile(path, 'utf8')
     const lines = source.split('\n')
     lines.forEach((line, index) => {

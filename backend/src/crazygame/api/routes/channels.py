@@ -12,6 +12,7 @@ from src.crazygame.domain.models import NotifyChannel
 
 router = APIRouter()
 SUPPORTED_TYPES = {"feishu", "aliyun_sms"}
+MASKED = "••••••••"
 
 
 class ChannelPayload(BaseModel):
@@ -19,6 +20,12 @@ class ChannelPayload(BaseModel):
     type: str
     config: dict = {}
     enabled: bool = True
+
+
+class ChannelUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    config: dict | None = None
+    enabled: bool | None = None
 
 
 class ChannelTestPayload(BaseModel):
@@ -63,6 +70,39 @@ def create_channel(payload: ChannelPayload, request: Request, db=Depends(get_ses
     db.commit()
     db.refresh(row)
     return channel_dict(row, request.app.state.secret_box)
+
+
+@router.put("/{channel_id}")
+def update_channel(
+    channel_id: int,
+    payload: ChannelUpdate,
+    request: Request,
+    db=Depends(get_session),
+):
+    row = db.get(NotifyChannel, channel_id)
+    if row is None:
+        raise HTTPException(404, "channel not found")
+    secret_box = request.app.state.secret_box
+    if payload.name is not None:
+        row.name = payload.name
+    if payload.enabled is not None:
+        row.enabled = payload.enabled
+    if payload.config is not None:
+        try:
+            current = json.loads(secret_box.decrypt(row.config_encrypted))
+        except Exception:
+            current = {}
+        merged = dict(current)
+        for key, value in payload.config.items():
+            if value == MASKED:
+                continue
+            merged[key] = value
+        row.config_encrypted = secret_box.encrypt(
+            json.dumps(merged, ensure_ascii=False)
+        )
+    db.commit()
+    db.refresh(row)
+    return channel_dict(row, secret_box)
 
 
 @router.delete("/{channel_id}")

@@ -126,6 +126,26 @@ describe('OverviewPage', () => {
     expect(await screen.findByTestId('insight-empty')).toBeInTheDocument()
   })
 
+  it('renders the insight as markdown instead of its source', async () => {
+    mockAll({
+      insight: {
+        portfolio_id: 1,
+        portfolio_name: 'Steady core',
+        trade_date: '2026-11-28',
+        generated_at: '2026-11-28T17:00:00',
+        model_label: 'deepseek-flash',
+        content_markdown:
+          '## 持仓复盘\n\n| 指标 | 数值 |\n|---|---:|\n| 市值 | 12,183 |\n\n- **集中度很高**\n',
+      },
+    })
+    renderPage()
+
+    const card = await screen.findByTestId('insight-markdown')
+    expect(card.querySelector('h2')?.textContent).toBe('持仓复盘')
+    expect(card.querySelector('strong')?.textContent).toBe('集中度很高')
+    expect(card.textContent).not.toContain('|---|---:|')
+  })
+
   it('lists unread messages', async () => {
     mockAll()
     renderPage()
