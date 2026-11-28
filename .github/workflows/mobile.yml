@@ -94,10 +94,12 @@ jobs:
       - name: Prepare APK
         run: |
           mkdir -p artifacts
-          cp android/app/build/outputs/apk/release/app-release.apk artifacts/CrazyGame_1.apk
-          sha256sum artifacts/CrazyGame_1.apk > artifacts/CrazyGame_1.apk.sha256
+          VERSION="${GITHUB_REF_NAME#mobile-}"
+          APK="artifacts/CrazyGame-${VERSION}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$APK"
+          (cd artifacts && sha256sum "CrazyGame-${VERSION}.apk" > "CrazyGame-${VERSION}.apk.sha256")
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            artifacts/CrazyGame_1.apk
-            artifacts/CrazyGame_1.apk.sha256
+            artifacts/CrazyGame-*.apk
+            artifacts/CrazyGame-*.apk.sha256

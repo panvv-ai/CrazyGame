@@ -55,8 +55,9 @@ For GitHub Actions, add:
 - `ANDROID_KEY_ALIAS`
 - `ANDROID_KEY_PASSWORD`
 
-Pushing a `mobile-v*` tag builds a signed `CrazyGame_1.apk` release asset. Normal
-branches and pull requests build and upload the debug APK.
+Pushing a `mobile-v*` tag builds a signed `CrazyGame-v<version>.apk` release asset
+(for example, `CrazyGame-v1.1.0.apk`). Normal branches and pull requests build
+and upload the debug APK.
 
 ## Data transfer
 
