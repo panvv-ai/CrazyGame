@@ -123,7 +123,11 @@ function mockAll(overrides: { inbox?: unknown; portfolio?: unknown } = {}) {
       },
     ],
   } as never)
-  vi.mocked(api.createAlert).mockResolvedValue({} as never)
+  vi.mocked(api.createAlert).mockResolvedValue({
+    ...rules.items[0],
+    id: 2,
+    threshold: 1600,
+  } as never)
   vi.mocked(api.channels).mockResolvedValue({ items: [] } as never)
   vi.mocked(api.setAlertEnabled).mockResolvedValue({} as never)
   vi.mocked(api.removeAlert).mockResolvedValue({ ok: true } as never)
@@ -217,9 +221,8 @@ describe('AlertsPage', () => {
     renderPage()
 
     fireEvent.click(await screen.findByTestId('new-alert'))
-    fireEvent.change(screen.getByTestId('alert-instrument'), {
-      target: { value: '11' },
-    })
+    fireEvent.click(screen.getByTestId('alert-instrument'))
+    fireEvent.click(await screen.findByRole('option', { name: /Moutai/ }))
     fireEvent.change(screen.getByTestId('alert-threshold'), {
       target: { value: '1600' },
     })

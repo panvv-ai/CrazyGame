@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router-dom'
+import { FileText } from 'lucide-react'
 
 import { aiApi } from '../ai'
 import { api } from '../api'
@@ -16,7 +17,27 @@ import type {
 
 type ChatContext =
   | { kind: 'portfolio'; id: number; name: string; scope: PortfolioSummary['scope'] }
-  | { kind: 'instrument'; id: number; name: string; symbol: string }
+  | {
+      kind: 'instrument'
+      id: number
+      name: string
+      symbol: string
+      market: string
+      asset_type: string
+    }
+
+function tagLabelKey(item: { market: string; asset_type: string }) {
+  if (item.asset_type === 'stock') return `market.${item.market}`
+  return item.asset_type === 'listed_etf'
+    ? 'asset.listed_etf'
+    : 'asset.open_end_fund'
+}
+
+function tagClass(item: { market: string; asset_type: string }) {
+  if (item.asset_type === 'open_end_fund') return 'tag fund'
+  if (item.asset_type === 'listed_etf') return 'tag etf'
+  return `tag ${item.market.toLowerCase()}`
+}
 
 interface Bubble {
   role: 'user' | 'assistant'
@@ -64,6 +85,8 @@ export function AIPage() {
             id: requestedItem.instrument_id,
             name: requestedItem.name,
             symbol: requestedItem.symbol,
+            market: requestedItem.market,
+            asset_type: requestedItem.asset_type,
           })
         } else if (firstPortfolio) {
           setContext({
@@ -78,6 +101,8 @@ export function AIPage() {
             id: firstInstrument.instrument_id,
             name: firstInstrument.name,
             symbol: firstInstrument.symbol,
+            market: firstInstrument.market,
+            asset_type: firstInstrument.asset_type,
           })
         }
       })
@@ -240,6 +265,8 @@ export function AIPage() {
                           id: item.instrument_id,
                           name: item.name,
                           symbol: item.symbol,
+                          market: item.market,
+                          asset_type: item.asset_type,
                         })
                       }
                     >
@@ -289,18 +316,15 @@ export function AIPage() {
             <>
           <header className="ai-head">
             {context ? (
-              <>
-                <span className="ctx-chip">
-                  {context.kind === 'portfolio'
-                    ? t('ai.contextPortfolio')
-                    : t('ai.contextInstrument')}
-                  {' · '}
-                  {context.name}
-                </span>
+              <div className="ai-context-line">
+                <span className="ai-context-label">{t('ai.activeContext')}</span>
+                <strong className="ai-context-name">{context.name}</strong>
                 {context.kind === 'portfolio' ? (
                   <ScopeTag scope={context.scope} />
-                ) : null}
-              </>
+                ) : (
+                  <span className={tagClass(context)}>{t(tagLabelKey(context))}</span>
+                )}
+              </div>
             ) : null}
             {context?.kind === 'portfolio' ? (
               <button
@@ -309,15 +333,13 @@ export function AIPage() {
                 data-testid="report-button"
                 onClick={() => void generateReport()}
               >
+                <FileText size={14} aria-hidden="true" />
                 {t('ai.report')}
               </button>
             ) : null}
           </header>
 
           <div className="ai-thread">
-            {!bubbles.length ? (
-              <p className="overview-placeholder">{t('ai.emptyThread')}</p>
-            ) : null}
             {bubbles.map((bubble, index) => (
               <div className={`bubble ${bubble.role}`} key={index}>
                 {bubble.content}

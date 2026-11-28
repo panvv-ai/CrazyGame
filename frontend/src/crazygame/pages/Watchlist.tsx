@@ -1,7 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
-import { Bell, GripVertical, LayoutGrid, LineChart, Rows, Trash2 } from 'lucide-react'
+import {
+  Bell,
+  GripVertical,
+  LayoutGrid,
+  LineChart,
+  Rows,
+  Search,
+  Trash2,
+} from 'lucide-react'
 
 import { aiApi } from '../ai'
 import { api } from '../api'
@@ -427,6 +435,7 @@ export function WatchlistPage() {
       <div className="watch-toolbar">
         <div className="search-deck-wrap" role="search">
           <div className="search-deck">
+            <Search className="search-deck-icon" size={16} aria-hidden="true" />
             <input
               id="watch-search"
               type="search"

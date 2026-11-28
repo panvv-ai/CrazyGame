@@ -624,17 +624,30 @@ strong {
 }
 
 .button.ai-report-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
   margin-left: auto;
   min-height: 2rem;
   padding: 0 0.95rem;
-  border-color: var(--color-rule-strong);
-  background: var(--color-surface-soft);
-  color: var(--color-ink-soft);
+  border-color: oklch(76% 0.13 264 / 0.42);
+  background: linear-gradient(
+    135deg,
+    oklch(52% 0.13 268 / 0.88),
+    oklch(43% 0.1 250 / 0.82)
+  );
+  color: oklch(97% 0.014 248);
+  box-shadow: 0 0.7rem 2rem -1.1rem oklch(56% 0.16 268 / 0.7);
 }
 
 .button.ai-report-btn:hover {
-  background: var(--color-surface-strong);
-  color: var(--color-ink);
+  border-color: oklch(80% 0.13 264 / 0.55);
+  background: linear-gradient(
+    135deg,
+    oklch(57% 0.14 268 / 0.95),
+    oklch(47% 0.11 250 / 0.9)
+  );
+  color: oklch(99% 0.008 250);
 }
 
 .button:active {

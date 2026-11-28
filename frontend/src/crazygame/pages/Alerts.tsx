@@ -5,6 +5,7 @@ import { api } from '../api'
 import { Dialog } from '../components/Dialog'
 import { MarkdownReport } from '../components/MarkdownReport'
 import { ChannelChips } from '../components/NotifyChannels'
+import { SelectMenu } from '../components/SelectMenu'
 import { PageHeader } from '../components/ui'
 import type {
   AlertRule,
@@ -13,6 +14,13 @@ import type {
   PortfolioSummary,
   WatchlistItem,
 } from '../types'
+
+function tagLabelKey(item: { market: string; asset_type: string }) {
+  if (item.asset_type === 'stock') return `market.${item.market}`
+  return item.asset_type === 'listed_etf'
+    ? 'asset.listed_etf'
+    : 'asset.open_end_fund'
+}
 
 export function AlertsPage() {
   const { t } = useTranslation()
@@ -331,7 +339,7 @@ export function AlertsPage() {
       </div>
 
       <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)}>
-        <div className="pf-dialog">
+        <div className="pf-dialog alert-dialog">
           <header className="pf-dialog-head">
             <div>
               <h2>{t('alerts.create')}</h2>
@@ -349,81 +357,82 @@ export function AlertsPage() {
           <div className="pf-dialog-body">
             <div className="pf-field">
               <label htmlFor="alert-instrument">{t('alerts.instrument')}</label>
-              <select
+              <SelectMenu
                 id="alert-instrument"
-                data-testid="alert-instrument"
-                value={instrumentId}
-                onChange={(event) => setInstrumentId(Number(event.target.value))}
-              >
-                {watchlist.map((item) => (
-                  <option key={item.instrument_id} value={item.instrument_id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="pf-dialog-field">
-              <span className="pf-dialog-label">{t('alerts.metric')}</span>
-              <span className="segmented" role="group">
-                <button
-                  type="button"
-                  className={metric === 'price' ? 'is-on' : ''}
-                  onClick={() => setMetric('price')}
-                >
-                  {t('alerts.metricPrice')}
-                </button>
-                <button
-                  type="button"
-                  className={metric === 'change_pct' ? 'is-on' : ''}
-                  onClick={() => setMetric('change_pct')}
-                >
-                  {t('alerts.metricChange')}
-                </button>
-              </span>
-            </div>
-            <div className="pf-dialog-field">
-              <span className="pf-dialog-label">{t('alerts.direction')}</span>
-              <span className="segmented" role="group">
-                <button
-                  type="button"
-                  className={direction === 'above' ? 'is-on' : ''}
-                  onClick={() => setDirection('above')}
-                >
-                  {t('alerts.above')}
-                </button>
-                <button
-                  type="button"
-                  className={direction === 'below' ? 'is-on' : ''}
-                  onClick={() => setDirection('below')}
-                >
-                  {t('alerts.below')}
-                </button>
-              </span>
-            </div>
-            <div className="pf-field">
-              <label htmlFor="alert-threshold">{t('alerts.threshold')}</label>
-              <input
-                id="alert-threshold"
-                data-testid="alert-threshold"
-                inputMode="decimal"
-                value={threshold}
-                onChange={(event) => setThreshold(event.target.value)}
+                testId="alert-instrument"
+                value={instrumentId === '' ? '' : String(instrumentId)}
+                options={watchlist.map((item) => ({
+                  value: String(item.instrument_id),
+                  label: item.name,
+                  hint: `${item.symbol} · ${t(tagLabelKey(item))}`,
+                }))}
+                onChange={(next) => setInstrumentId(Number(next))}
               />
+            </div>
+            <div className="alert-condition-row">
+              <div className="pf-dialog-field">
+                <span className="pf-dialog-label">{t('alerts.metric')}</span>
+                <span className="segmented" role="group">
+                  <button
+                    type="button"
+                    className={metric === 'price' ? 'is-on' : ''}
+                    onClick={() => setMetric('price')}
+                  >
+                    {t('alerts.metricPrice')}
+                  </button>
+                  <button
+                    type="button"
+                    className={metric === 'change_pct' ? 'is-on' : ''}
+                    onClick={() => setMetric('change_pct')}
+                  >
+                    {t('alerts.metricChange')}
+                  </button>
+                </span>
+              </div>
+              <div className="pf-dialog-field">
+                <span className="pf-dialog-label">{t('alerts.direction')}</span>
+                <span className="segmented" role="group">
+                  <button
+                    type="button"
+                    className={direction === 'above' ? 'is-on' : ''}
+                    onClick={() => setDirection('above')}
+                  >
+                    {t('alerts.above')}
+                  </button>
+                  <button
+                    type="button"
+                    className={direction === 'below' ? 'is-on' : ''}
+                    onClick={() => setDirection('below')}
+                  >
+                    {t('alerts.below')}
+                  </button>
+                </span>
+              </div>
+              <div className="pf-field alert-threshold-field">
+                <label htmlFor="alert-threshold">{t('alerts.threshold')}</label>
+                <input
+                  id="alert-threshold"
+                  data-testid="alert-threshold"
+                  inputMode="decimal"
+                  value={threshold}
+                  onChange={(event) => setThreshold(event.target.value)}
+                />
+              </div>
             </div>
             <div className="pf-field">
               <label htmlFor="alert-frequency">{t('alerts.frequency')}</label>
-              <select
+              <SelectMenu
                 id="alert-frequency"
+                testId="alert-frequency"
                 value={frequency}
-                onChange={(event) =>
-                  setFrequency(event.target.value as typeof frequency)
-                }
-              >
-                <option value="daily">{t('alerts.frequencyDaily')}</option>
-                <option value="30m">{t('alerts.frequency30m')}</option>
-                <option value="1h">{t('alerts.frequency1h')}</option>
-                <option value="6h">{t('alerts.frequency6h')}</option>
-              </select>
+                options={[
+                  { value: 'daily', label: t('alerts.frequencyDaily') },
+                  { value: '30m', label: t('alerts.frequency30m') },
+                  { value: '1h', label: t('alerts.frequency1h') },
+                  { value: '6h', label: t('alerts.frequency6h') },
+                ]}
+                onChange={(next) => setFrequency(next as typeof frequency)}
+              />
             </div>
             {channels.length ? (
               <div className="pf-field">
