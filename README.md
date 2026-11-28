@@ -1,12 +1,11 @@
 # CrazyGame
 
-**个人持仓观察与 AI 决策辅助工具，支持 PC Web 与 Android 独立运行。**
+**纯本地的模拟持仓与 AI 诊股工具，Web 端。**
 
 <p align="center">
   <img alt="Python 3.11" src="https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white">
   <img alt="Node.js 22+" src="https://img.shields.io/badge/Node.js-22%2B-339933?logo=node.js&logoColor=white">
   <img alt="React 18" src="https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=white">
-  <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white">
   <img alt="MIT License" src="https://img.shields.io/badge/License-MIT-yellow.svg">
 </p>
 
@@ -14,128 +13,103 @@
   <a href="README.md">简体中文</a> | <a href="docs/README.en.md">English</a>
 </p>
 
-<p align="center">
-  <a href="https://github.com/panvv-ai/CrazyGame/releases/latest/download/CrazyGame_1.apk">
-    <img alt="下载 Android APK" src="https://img.shields.io/badge/Android-下载_APK-3DDC84?logo=android&logoColor=white&style=for-the-badge">
-  </a>
-  <a href="https://github.com/panvv-ai/CrazyGame/releases">
-    <img alt="查看全部版本" src="https://img.shields.io/badge/GitHub-Releases-181717?logo=github&logoColor=white&style=for-the-badge">
-  </a>
-</p>
+CrazyGame 把你“如果当时买了这只股票，现在赚了多少”的想法，变成一套可以每天查看的模拟持仓：记下买入和卖出，剩下的成本、现金、盈亏和收益曲线都由真实行情算出来。想不通的时候，把某只标的或一整个组合交给 AI 诊股，它会结合行情、持仓与成本给出结论和操作清单。
 
-CrazyGame 帮你只关注少数真正认可的股票与基金，看清真实持仓结构和风险，并借助 AI 整理调仓与买入思路。数据、提醒和配置都保存在本地，可在 PC Web 或 Android 手机上独立运行。
-
-应用采用本地单用户架构，没有账号、登录、注册或权限系统。SQLite 保存配置和业务状态，AI Key 与通知凭据加密存储。
+所有数据都保存在本机：没有账号、登录、注册，也没有云端服务器。SQLite 保存业务状态，模型配置与通知凭据加密存储。
 
 > [!IMPORTANT]
-> 行情来自公开网页接口，不是交易所正式授权行情。数据可能延迟、限流或改变格式；场外基金盘中值为估算，正式收益以基金净值为准。
-
-## Android 独立版
-
-Android 版无需连接电脑或云端，安装后即可在手机上独立使用。手机与 PC 各自保存本地数据，不会自动同步；需要迁移时，可通过密码加密的数据包手动导入或导出。
-
-<p align="center">
-  <a href="https://github.com/panvv-ai/CrazyGame/releases/latest/download/CrazyGame_1.apk"><strong>下载最新版 CrazyGame_1.apk</strong></a>
-  ·
-  <a href="https://github.com/panvv-ai/CrazyGame/releases">查看全部版本与 SHA-256</a>
-</p>
-
-<table>
-  <tr>
-    <td width="33%">
-      <img src="docs/images/mobile-phase2/overview-390.png" alt="Android 总览" width="100%">
-    </td>
-    <td width="33%">
-      <img src="docs/images/mobile-phase2/watchlist-390.png" alt="Android 自选" width="100%">
-    </td>
-    <td width="33%">
-      <img src="docs/images/mobile-phase2/ai-390.png" alt="Android AI 问股" width="100%">
-    </td>
-  </tr>
-  <tr>
-    <td align="center">总览与持仓摘要</td>
-    <td align="center">触控友好的行情列表</td>
-    <td align="center">适配软键盘的 AI 对话</td>
-  </tr>
-</table>
-
-- **独立运行**：Android 8.0+，无需 Windows、Docker 或局域网连接。
-- **当前平台**：仅提供 Android 客户端，暂不支持 iOS。
-- **本地优先**：行情状态、自选、组合、持仓、提醒和配置保存在手机本地。
-- **原生能力**：支持系统通知、WorkManager 后台检查、触觉反馈和 Android 返回键。
-- **完整功能**：保留总览、自选、组合、持仓、提醒、AI 诊股与 AI 问股。
-- **跨设备迁移**：PC 与 Android 支持同一套加密 `.crazygame` 数据包导入导出。
+> 行情来自公开网页接口，不是交易所正式授权行情，可能延迟、限流或改变格式；场外基金盘中值为估算，正式收益以基金净值为准。
+>
+> AI 生成内容仅供参考，不构成任何投资建议。
 
 ## 产品功能
 
 <table>
   <tr>
     <td width="50%">
-      <img src="docs/images/dashboard.png" alt="总览持仓与长期曲线" width="100%">
+      <img src="docs/images/overview.jpg" alt="总览：组合合计、排行、今日解读" width="100%">
     </td>
     <td width="50%">
-      <img src="docs/images/watchlist.png" alt="分区自选与行情状态" width="100%">
+      <img src="docs/images/watchlist.jpg" alt="自选：统一检索与分组视图" width="100%">
     </td>
   </tr>
   <tr>
-    <td align="center">总览持仓与长期曲线</td>
-    <td align="center">分区自选与行情状态</td>
+    <td align="center">总览：组合合计、排行与今日解读</td>
+    <td align="center">自选：统一检索与分组视图</td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="docs/images/groups.png" alt="分类加权组合" width="100%">
+      <img src="docs/images/portfolio.jpg" alt="组合：模拟持仓、收益曲线与持仓明细" width="100%">
     </td>
     <td width="50%">
-      <img src="docs/images/holdings.png" alt="轻量持仓与盈亏汇总" width="100%">
+      <img src="docs/images/trade.jpg" alt="调仓：方向、交易额度与暂存" width="100%">
     </td>
   </tr>
   <tr>
-    <td align="center">分类加权组合</td>
-    <td align="center">轻量持仓与盈亏汇总</td>
+    <td align="center">组合：模拟持仓、收益曲线与持仓明细</td>
+    <td align="center">调仓：方向、交易额度与多笔暂存</td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="docs/images/alerts.png" alt="价格提醒与命中记录" width="100%">
+      <img src="docs/images/ai.jpg" alt="AI 诊股：选择标的或组合作为上下文" width="100%">
     </td>
     <td width="50%">
-      <img src="docs/images/ai-workspace.png" alt="AI 问股与上下文诊断" width="100%">
+      <img src="docs/images/alerts.jpg" alt="提醒：价格提醒与组合日报订阅" width="100%">
     </td>
   </tr>
   <tr>
-    <td align="center">价格提醒与命中记录</td>
-    <td align="center">AI 问股与上下文诊断</td>
+    <td align="center">AI 诊股：以标的或组合为上下文</td>
+    <td align="center">提醒：价格提醒与组合日报订阅</td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="docs/images/llm-config.png" alt="LLM 配置与能力测试" width="100%">
+      <img src="docs/images/settings.jpg" alt="设置：LLM 配置、语言与通知" width="100%">
     </td>
-    <td width="50%">
-      <img src="docs/images/notification-channels.png" alt="飞书与短信通知渠道" width="100%">
-    </td>
+    <td width="50%"></td>
   </tr>
   <tr>
-    <td align="center">LLM 配置与能力测试</td>
-    <td align="center">飞书与短信通知渠道</td>
+    <td align="center">设置：LLM 配置、语言与通知</td>
+    <td></td>
   </tr>
 </table>
 
-> [!IMPORTANT]
-> **使用提醒：** 使用 AI 功能前，请先进入“设置”页面完成 LLM Config：填写 Base URL、API Key 和模型，并运行一次能力测试。
+### 组合：把想法变成一笔可以跟踪的模拟持仓
 
-| 模块 | 功能 | 说明 |
-| --- | --- | --- |
-| **AI 诊股** | 结构化决策报告 | 生成趋势、评分、支撑压力、风险、催化剂、仓位建议和操作清单。 |
-| **AI 问股** | 工具驱动多轮对话 | 基于行情、技术指标、热点和持仓上下文流式回答，支持会话恢复与追问。 |
-| **多模态识别** | 截图找股票 | 从股票截图识别 A 股、港股、美股或场内 ETF，确认后加入自选或开始诊断。 |
-| **AI 简报** | 每日持仓健康 | A 股交易日 15:20 自动生成，15:28 失败重试，支持 Markdown 展示。 |
-| **行情观察** | 分区自选 | 股票按 A 股、港股、美股分区；基金按场内 ETF、场外基金分区。 |
-| **持仓管理** | 轻量持仓与盈亏 | 记录数量、平均成本和备注，按币种汇总市值与浮动盈亏。 |
-| **分类组合** | 加权观察篮 | 同分类标的按相对权重归一，展示加权涨跌、覆盖率和长期曲线。 |
-| **行情曲线** | 多周期趋势 | 支持 1 月、3 月、1 年、3 年、全部，组合可叠加最多 5 条成分线。 |
-| **智能提醒** | 价格与涨跌幅 | 支持每天一次、每 30 分钟、每小时或每 6 小时，可选立即检查一次，并支持交易时段门控、飞书和短信投递。 |
-| **通知渠道** | 先测试后保存 | 飞书和阿里云短信可先测试未保存的配置；测试消息不会写入数据库。 |
-| **热点证据** | 新闻与公告 | 默认使用东方财富公开数据，按相关性与时效排序，可配置 Tavily/Bocha。 |
-| **本地部署** | 一键启动 | Docker Compose 构建运行，默认仅监听 `127.0.0.1`。 |
+组合是产品的核心。一个组合就是一套模拟持仓——你告诉它“哪天、买了什么、投了多少钱”，它按调仓当日的收盘价成交，把真实的成本、现金和盈亏算给你看。
+
+- **模拟持仓，而不是记账本**：每笔买入/卖出形成流水，持仓数量与移动加权成本自动推导；卖出超过当前持仓会被拒绝，删除历史流水也会先校验账本是否仍然成立。
+- **收益曲线与真实持有口径一致**：按流水逐日重放，用时间加权方式计算收益，投入或赎回不会把曲线拉出假涨跌。
+- **四个指标一眼看完**：市值、今日盈亏、累计盈亏、仓位；大屏幕上说明文字靠右，窄屏自动回到三行。
+- **一次调仓多个标的**：填好一笔后点“继续调整下一个标的”暂存，继续挑下一只；最后“确认调仓”一次提交。还有未确认的暂存时关闭弹窗，会先提醒你。
+- **标的可直接新增**：调仓下拉框优先列出当前持仓，其次是自选，最后是在线搜索结果——想买一只还没进自选的标的，直接搜、直接买。
+- **交易额度、单位与日期**：金额/份额切换嵌在输入框内，单位随标的（元 / 股 / 份）变化，日期用主题化日历选择，不允许选未来。
+- **每日 16:30 的组合日报**：A 股交易日收盘后，为每个订阅了日报的组合生成一份报告——纯数据部分始终生成（收益、排名、连涨天数、仓位），配置了 LLM 时再附上一段仓位解读与调仓建议；报告同时进入消息中心。
+- **多组合并排管理**：左侧清单可拖拽排序（默认按创建时间倒序），支持改名、改描述、计划本金和删除，每个组合都带市场标签。
+
+> 一个组合只装同一市场的标的：A 股与场内 ETF 共用沪深口径，港股、美股、场外基金各自独立。新建组合时不再询问市场，**第一笔调仓决定它的市场**，之后调仓只展示同一市场的标的，金额口径也就始终单一。
+
+### AI 诊股：带着你的持仓去问
+
+- **上下文可以是标的，也可以是整个组合**：左栏按“组合 / 标的”分组，点一下就切换；从自选卡片的“看详情”里点“AI 问股”，会自动把那只标的带过来。
+- **结构化诊断报告**：围绕一只标的给出趋势、评分、支撑与压力、风险、催化剂、仓位建议和操作清单，报告会连同行情时间与数据质量说明一起展示。
+- **对话会带上真实成本**：提问时会把行情、持仓与成本一并提供给模型，回答可以直接说“这套持仓现在风险在哪”。
+- **没有配置 LLM 时**：AI 页会明确提示去哪里配置，并说明能做什么；所有模型配置只存本机，接口不会返回明文。
+
+### 总览
+
+五个数字看今天：组合合计的市值、今日盈亏、累计盈亏、投入本金与仓位；旁边是组合排行（累计收益 / 今日涨幅）、订阅日报里的今日仓位解读、未读消息，以及自选里今天涨跌最大的四只标的。每张卡片独立请求、独立失败，一个接口出错不会拖垮整个页面。
+
+### 自选
+
+一个输入框搜遍 A 股、港股、美股、场内 ETF 与场外基金，结果直接标明市场与类型；支持混合和分组两种视图，分组内可拖拽排序；搜索框与筛选条在滚动时吸顶，添加新标的不会打断你正在浏览的位置。卡片上可以看详情、建提醒、移除，详情弹窗里可以一键跳转 AI 问股。
+
+### 提醒
+
+价格与涨跌幅提醒支持每天一次、每 30 分钟、每小时或每 6 小时检查，可限定交易时段，并通过应用内、飞书或短信投递。组合日报的订阅也在这里管理，未订阅的组合不会生成日报。
+
+### 设置
+
+界面语言（默认简体中文）、LLM 配置与能力自检、每日组合日报总开关、推送渠道、关于与隐私声明都在一页完成。LLM Key 与通知凭据在本机加密存储，任何接口都不会返回明文。
 
 ## 技术栈
 
@@ -149,12 +123,9 @@ Android 版无需连接电脑或云端，安装后即可在手机上独立使用
 | 图表 | lightweight-charts |
 | AI | OpenAI 兼容 Chat Completions、Tool Calls、流式输出、图片输入 |
 | 通知 | 飞书自定义机器人、阿里云短信 |
-| Android | Kotlin、Android WebView、SQLite、WorkManager、Android Keystore |
 | 部署 | Docker Compose |
 
 ## 快速开始
-
-### 一键脚本
 
 ```bash
 git clone https://github.com/panvv-ai/CrazyGame.git
@@ -164,35 +135,13 @@ cd CrazyGame
 
 脚本会自动构建并启动容器，完成后访问 <http://127.0.0.1:8000>。
 
-### Android 安装
-
-1. 从 [GitHub Releases](https://github.com/panvv-ai/CrazyGame/releases) 下载最新 `CrazyGame_1.apk`；发布页同时提供 `.sha256` 校验文件。
-2. 在 Android 手机上允许当前文件管理器或浏览器安装未知来源应用，然后打开 APK 完成安装。
-3. 首次启动后按需配置 LLM、通知渠道和自选标的。Android 数据与 PC 端独立保存。
-
-> [!NOTE]
-> APK 通过 GitHub Releases 分发，不会随源码仓库提交。若某个版本附带了 `.sha256` 文件，可先校验下载文件的完整性再安装。
-
-### Android 开发构建
-
-Android 版与 PC Web 使用同一套 React 源码，但业务数据分别保存在设备本地。
-
-```bash
-make android-debug
-make android-release
-```
-
-Debug APK 位于 `android/app/build/outputs/apk/debug/app-debug.apk`。签名发布版通过
-`mobile-v*` 标签由 GitHub Actions 生成。开发环境和签名说明见
-[Android Development](docs/mobile-android-development.md)。
-
 ## 配置
 
-CrazyGame 不提供环境配置文件。语言、LLM Config、新闻检索和通知渠道均在设置页完成，凭据加密后保存在本地 SQLite。
+CrazyGame 不需要环境配置文件。语言、LLM、新闻检索、通知渠道和日报开关都在设置页完成。
 
-填写服务商提供的 Base URL、API Key 和模型 ID；视觉模型可留空继承主模型。先运行能力测试，通过后再保存配置。
-
-通知渠道同样支持“先测试、后保存”。提醒频次在表单中统一选择，立即检查为可选项且默认关闭。
+- 填写服务商提供的 Base URL、API Key 和模型 ID；视觉模型可留空继承主模型。先运行能力测试，通过后再保存。
+- 未配置 LLM 时，组合日报只生成纯数据版，AI 诊股页会显示配置引导。
+- 每日组合日报是全局开关：关闭后即使组合订阅了也不会生成；单个组合的订阅在“提醒”页切换。
 
 ## 项目结构
 
@@ -201,18 +150,17 @@ CrazyGame 不提供环境配置文件。语言、LLM Config、新闻检索和通
 ├── backend/
 │   ├── main.py
 │   ├── requirements.txt
-│   ├── src/crazygame/
-│   │   ├── api/          # FastAPI、依赖和路由
-│   │   ├── core/         # 配置、数据库、密钥、日历
-│   │   ├── domain/       # ORM、schema 和确定性业务规则
-│   │   ├── providers/    # 场外基金数据适配
-│   │   └── services/     # 行情、提醒、通知、AI、调度
+│   └── src/crazygame/
+│       ├── api/          # FastAPI、依赖和路由
+│       ├── core/         # 配置、数据库、密钥、日历
+│       ├── domain/       # ORM、schema 和确定性业务规则
+│       ├── providers/    # 场外基金数据适配
+│       └── services/     # 行情、提醒、通知、AI、组合与调度
 ├── frontend/
-│   ├── src/crazygame/     # React 页面、组件、i18n 和设计系统
+│   ├── src/crazygame/    # React 页面、组件、i18n 和设计系统
 │   └── public/
-├── android/               # Kotlin WebView、本地存储、通知与后台任务
 ├── marketdata/           # 可复用股票/ETF 行情包
-├── docs/                 # 架构、设计和英文 README
+├── docs/                 # 架构、设计语言和英文 README
 ├── docker-start.sh       # 一键构建与部署
 ├── compose.yaml
 ├── Dockerfile
@@ -221,9 +169,13 @@ CrazyGame 不提供环境配置文件。语言、LLM Config、新闻检索和通
 
 更详细的数据流和模块职责见 [架构文档](docs/architecture.md)，视觉规则见 [设计语言](docs/design-language.md)。
 
+## 移动端
+
+移动端正在按新版 Web 设计重做，说明与截图后续补充。
+
 ## 数据与隐私
 
-CrazyGame 是一个纯本地、纯个人、极轻量的项目：没有云端服务器，也不存在远端数据存储。SQLite 数据库、配置和加密密钥均保存在本机；使用 AI 或新闻功能时，请求会按你的配置发送至相应第三方服务。
+CrazyGame 是纯本地、纯个人的项目：没有云端服务器，也没有远端数据存储。SQLite 数据库、配置和加密密钥都保存在本机；自选、组合、调仓流水、提醒规则和设置不会被上传。使用 AI 或新闻功能时，请求会按你的配置发送至相应第三方服务。
 
 ## 免责声明
 
