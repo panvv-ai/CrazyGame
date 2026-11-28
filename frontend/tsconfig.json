@@ -17,5 +17,5 @@
     "noFallthroughCasesInSwitch": true,
     "baseUrl": "."
   },
-  "include": ["src/crazygame"]
+  "include": ["src/crazygame", "mobile/src"]
 }

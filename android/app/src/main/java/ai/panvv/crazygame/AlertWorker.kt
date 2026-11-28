@@ -68,14 +68,70 @@ class AlertWorker(
             }
             if (!matched) continue
             rule.put("last_triggered_at", now.toString())
+            val hitId = System.currentTimeMillis()
             hits.put(
                 JSONObject()
-                    .put("id", System.currentTimeMillis())
+                    .put("id", hitId)
                     .put("rule_id", rule.optInt("id"))
                     .put("instrument_id", instrument.optInt("id"))
                     .put("triggered_at", now.toString())
                     .put("observed_value", observed)
                     .put("snapshot", quote)
+            )
+            val english = state.optJSONObject("settings")
+                ?.optString("language")
+                ?.startsWith("en") == true
+            val name = instrument.optString("name")
+            val symbol = instrument.optString("symbol")
+            val price = quote.optDouble("current_price", Double.NaN)
+            val change = quote.optDouble("change_pct", Double.NaN)
+            val priceText = if (price.isFinite()) String.format("%.2f", price) else "--"
+            val changeText = if (change.isFinite()) {
+                String.format("%+.2f%%", change)
+            } else {
+                "--"
+            }
+            val title = if (english) {
+                "Condition alert · $name ($symbol)"
+            } else {
+                "标的条件提醒 · $name ($symbol)"
+            }
+            val summary = if (english) {
+                "$name · $priceText ($changeText)"
+            } else {
+                "$name · $priceText（$changeText）"
+            }
+            val body = buildString {
+                if (english) {
+                    if (rule.optString("name").isNotBlank()) {
+                        append("**Rule**: ${rule.optString("name")}\n")
+                    }
+                    append("- Current price: $priceText\n")
+                    append("- Change: $changeText\n")
+                    append("- Data: ${quote.optString("freshness")} · ${quote.optString("as_of")}")
+                } else {
+                    if (rule.optString("name").isNotBlank()) {
+                        append("**规则**：${rule.optString("name")}\n")
+                    }
+                    append("- 现价：$priceText\n")
+                    append("- 涨跌幅：$changeText\n")
+                    append("- 数据：${quote.optString("freshness")} · ${quote.optString("as_of")}")
+                }
+            }
+            val inbox = state.optJSONArray("inbox") ?: JSONArray().also {
+                state.put("inbox", it)
+            }
+            inbox.put(
+                JSONObject()
+                    .put("id", hitId)
+                    .put("kind", "alert")
+                    .put("title", title)
+                    .put("summary", summary)
+                    .put("body", body)
+                    .put("ref_kind", "alert")
+                    .put("ref_id", hitId)
+                    .put("read_at", JSONObject.NULL)
+                    .put("created_at", now.toString())
             )
             postNotification(
                 rule.optString("name").ifBlank { instrument.optString("name") },
@@ -148,7 +204,29 @@ internal object AlertQuotes {
     fun fetch(instrument: JSONObject): JSONObject? {
         val symbol = instrument.optString("symbol")
         val market = instrument.optString("market")
-        if (market == "FUND") return null
+        val client = okhttp3.OkHttpClient()
+        if (market == "FUND") {
+            val request = okhttp3.Request.Builder()
+                .url("https://fundgz.1234567.com.cn/js/$symbol.js")
+                .header("Referer", "https://fund.eastmoney.com/")
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val text = response.body!!.string()
+                val payload = Regex("""jsonpgz\((.*)\)""")
+                    .find(text)
+                    ?.groupValues
+                    ?.getOrNull(1)
+                    ?: return null
+                val json = JSONObject(payload)
+                val current = json.optString("gsz").toDoubleOrNull()
+                val previous = json.optString("dwjz").toDoubleOrNull()
+                val change = json.optString("gszzl").toDoubleOrNull()
+                return JSONObject()
+                    .put("current_price", current ?: previous)
+                    .put("change_pct", change)
+            }
+        }
         val prefix = when {
             market == "HK" -> "hk"
             market == "US" -> "us"
@@ -156,7 +234,6 @@ internal object AlertQuotes {
             Regex("^[48]").containsMatchIn(symbol) -> "bj"
             else -> "sz"
         }
-        val client = okhttp3.OkHttpClient()
         val request = okhttp3.Request.Builder()
             .url("https://qt.gtimg.cn/q=$prefix$symbol")
             .header("Referer", "https://gu.qq.com/")

@@ -31,10 +31,43 @@ class DailyReviewWorker(
             return Result.success()
         }
         val settings = state.optJSONObject("settings") ?: return Result.success()
+        val tradeDate = now.format(DateTimeFormatter.ISO_LOCAL_DATE)
+
+        val portfolios = state.optJSONArray("portfolios") ?: JSONArray()
+        val reports = state.optJSONArray("portfolio_reports") ?: JSONArray()
+        val subscribedPortfolios = (0 until portfolios.length()).mapNotNull { index ->
+            portfolios.optJSONObject(index)?.takeIf {
+                it.optBoolean("report_subscribed", false)
+            }
+        }
+        val missingReports = subscribedPortfolios.filter { portfolio ->
+            (0 until reports.length()).none { index ->
+                val report = reports.optJSONObject(index) ?: return@none false
+                report.optInt("portfolio_id") == portfolio.optInt("id") &&
+                    report.optString("trade_date") == tradeDate &&
+                    report.optString("status") == "success"
+            }
+        }
+        if (missingReports.isNotEmpty() &&
+            (now.hour > 16 || (now.hour == 16 && now.minute >= 30)) &&
+            state.optString("portfolio_report_reminded_on") != tradeDate
+        ) {
+            val english = settings.optString("language", "zh-CN").startsWith("en")
+            postNotification(
+                if (english) "Daily portfolio reports" else "今日组合日报",
+                if (english) {
+                    "Open CrazyGame to generate today's portfolio reports."
+                } else {
+                    "打开 CrazyGame 查看今日组合日报。"
+                }
+            )
+            state.put("portfolio_report_reminded_on", tradeDate)
+            store.writeState(state.toString())
+        }
+
         if (!settings.optBoolean("daily_review_enabled", true)) return Result.success()
         val holdings = state.optJSONArray("holdings") ?: return Result.success()
         if (holdings.length() == 0) return Result.success()
-        val tradeDate = now.format(DateTimeFormatter.ISO_LOCAL_DATE)
         val reviews = state.optJSONArray("reviews") ?: JSONArray().also {
             state.put("reviews", it)
         }

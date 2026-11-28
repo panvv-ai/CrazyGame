@@ -171,7 +171,7 @@ CrazyGame 不需要环境配置文件。语言、LLM、新闻检索、通知渠�
 
 ## 移动端
 
-移动端正在按新版 Web 设计重做，说明与截图后续补充。
+Android 版本使用 `frontend/mobile` 的独立移动端界面，由 Kotlin `WebView` 承载，功能与 Web 对齐；组合、调仓、总览、日报、收件箱与提醒均在本地离线运行，数据不与 Web 自动同步。构建：`make android-debug` / `make android-release`。
 
 ## 数据与隐私
 

@@ -1,0 +1,471 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import {
+  Blocks,
+  Check,
+  ChevronDown,
+  FileText,
+  Search,
+  Send,
+  Settings,
+  Sparkles,
+} from 'lucide-react'
+
+import { aiApi } from '../../../src/crazygame/ai'
+import { api } from '../../../src/crazygame/api'
+import { MarkdownReport } from '../../../src/crazygame/components/MarkdownReport'
+import { formatPercent } from '../../../src/crazygame/lib'
+import type {
+  AIChatSession,
+  AISseEvent,
+  PortfolioSummary,
+  WatchlistItem,
+} from '../../../src/crazygame/types'
+import {
+  MarketTag,
+  PageHeader,
+  Sheet,
+} from '../components/ui'
+import { useMobile } from '../context'
+
+type ChatContext =
+  | { kind: 'portfolio'; id: number; name: string; scope: PortfolioSummary['scope'] }
+  | {
+      kind: 'instrument'
+      id: number
+      name: string
+      symbol: string
+      market: string
+      asset_type: string
+    }
+
+interface Bubble {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+export function AI({
+  onOpenSettings,
+  presetInstrumentId,
+  onPresetConsumed,
+}: {
+  onOpenSettings: () => void
+  presetInstrumentId?: number
+  onPresetConsumed?: () => void
+}) {
+  const { t } = useTranslation()
+  const { refreshKey } = useMobile()
+  const presetRef = useRef(presetInstrumentId)
+  presetRef.current = presetInstrumentId
+  const [configured, setConfigured] = useState<boolean | null>(null)
+  const [portfolios, setPortfolios] = useState<PortfolioSummary[]>([])
+  const [instruments, setInstruments] = useState<WatchlistItem[]>([])
+  const [sessions, setSessions] = useState<AIChatSession[]>([])
+  const [context, setContext] = useState<ChatContext | null>(null)
+  const [sessionId, setSessionId] = useState<string | undefined>(undefined)
+  const [bubbles, setBubbles] = useState<Bubble[]>([])
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [report, setReport] = useState('')
+  const [error, setError] = useState('')
+  const [contextOpen, setContextOpen] = useState(false)
+  const [contextQuery, setContextQuery] = useState('')
+  const threadRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    let active = true
+    Promise.all([
+      api.settings(),
+      api.portfolios(),
+      api.watchlistQuotes(),
+      aiApi.sessions(),
+    ])
+      .then(([settings, portfolioPayload, watchlistPayload, sessionPayload]) => {
+        if (!active) return
+        setConfigured(Boolean(settings.ai?.api_key))
+        setPortfolios(portfolioPayload.items)
+        setInstruments(watchlistPayload.items)
+        setSessions(sessionPayload.items)
+        const firstPortfolio = portfolioPayload.items[0]
+        const firstInstrument = watchlistPayload.items[0]
+        const preset = presetRef.current
+          ? watchlistPayload.items.find(
+              (item) => item.instrument_id === presetRef.current
+            )
+          : undefined
+        setContext((current) => {
+          if (preset) {
+            return {
+              kind: 'instrument',
+              id: preset.instrument_id,
+              name: preset.name,
+              symbol: preset.symbol,
+              market: preset.market,
+              asset_type: preset.asset_type,
+            }
+          }
+          if (current) return current
+          if (firstPortfolio) {
+            return {
+              kind: 'portfolio',
+              id: firstPortfolio.id,
+              name: firstPortfolio.name,
+              scope: firstPortfolio.scope,
+            }
+          }
+          if (firstInstrument) {
+            return {
+              kind: 'instrument',
+              id: firstInstrument.instrument_id,
+              name: firstInstrument.name,
+              symbol: firstInstrument.symbol,
+              market: firstInstrument.market,
+              asset_type: firstInstrument.asset_type,
+            }
+          }
+          return null
+        })
+        if (preset) onPresetConsumed?.()
+      })
+      .catch((reason) => {
+        if (!active) return
+        setError(reason instanceof Error ? reason.message : t('common.unknownError'))
+        setConfigured(true)
+      })
+    return () => {
+      active = false
+    }
+  }, [refreshKey, t, onPresetConsumed])
+
+  useEffect(() => {
+    const thread = threadRef.current
+    if (thread) thread.scrollTop = thread.scrollHeight
+  }, [bubbles, report])
+
+  function selectContext(next: ChatContext) {
+    setContext(next)
+    setSessionId(undefined)
+    setBubbles([])
+    setReport('')
+    setContextOpen(false)
+    setContextQuery('')
+  }
+
+  function handleEvent(event: AISseEvent) {
+    if (event.session_id) setSessionId(event.session_id)
+    if (event.type === 'delta' && typeof event.content === 'string') {
+      setBubbles((current) => {
+        const last = current[current.length - 1]
+        if (last && last.role === 'assistant') {
+          return [
+            ...current.slice(0, -1),
+            { role: 'assistant', content: last.content + event.content },
+          ]
+        }
+        return [...current, { role: 'assistant', content: event.content as string }]
+      })
+    }
+    if (event.type === 'error') {
+      setError(typeof event.message === 'string' ? event.message : t('common.unknownError'))
+    }
+  }
+
+  async function send() {
+    const text = draft.trim()
+    if (!text || !context || busy) return
+    setBusy(true)
+    setError('')
+    setDraft('')
+    setBubbles((current) => [...current, { role: 'user', content: text }])
+    const controller = new AbortController()
+    try {
+      await aiApi.chatStream(
+        {
+          message: text,
+          session_id: sessionId,
+          instrument_id: context.kind === 'instrument' ? context.id : undefined,
+          portfolio_id: context.kind === 'portfolio' ? context.id : undefined,
+        },
+        handleEvent,
+        controller.signal
+      )
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('common.unknownError'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function generateReport() {
+    if (!context || context.kind !== 'portfolio') return
+    setBusy(true)
+    try {
+      const payload = await aiApi.portfolioReport(context.id)
+      setReport(payload.content_markdown)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('common.unknownError'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function openSession(session: AIChatSession) {
+    try {
+      const payload = await aiApi.session(session.id)
+      setSessionId(payload.id)
+      setBubbles(
+        payload.messages
+          .filter((message) => message.role === 'user' || message.role === 'assistant')
+          .map((message) => ({ role: message.role, content: message.content }))
+      )
+      setReport('')
+      setContextOpen(false)
+    } catch {
+      setError(t('common.unknownError'))
+    }
+  }
+
+  const needsSetup = configured === false
+  const canReport = context?.kind === 'portfolio' && !needsSetup
+  const filteredPortfolios = useMemo(
+    () =>
+      portfolios.filter((portfolio) =>
+        portfolio.name.toLowerCase().includes(contextQuery.trim().toLowerCase())
+      ),
+    [portfolios, contextQuery]
+  )
+  const filteredInstruments = useMemo(
+    () =>
+      instruments.filter(
+        (instrument) =>
+          instrument.name.toLowerCase().includes(contextQuery.trim().toLowerCase()) ||
+          instrument.symbol.toLowerCase().includes(contextQuery.trim().toLowerCase())
+      ),
+    [instruments, contextQuery]
+  )
+
+  return (
+    <div className="ai-page">
+      <PageHeader
+        title={t('ai.title')}
+        subtitle={t('ai.subtitle')}
+        actions={
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onOpenSettings}
+            aria-label={t('nav.settings')}
+          >
+            <Settings size={18} />
+          </button>
+        }
+      />
+
+      {error ? <p className="form-error" style={{ margin: '0 0 8px' }}>{error}</p> : null}
+
+      <div className="ai-context-bar">
+        <span className="ctx-icon">
+          {context?.kind === 'portfolio' ? <Blocks size={16} /> : <Sparkles size={16} />}
+        </span>
+        <span className="ai-context-main">
+          <small>{t('ai.activeContext')}</small>
+          <strong>
+            <span>{context?.name ?? t('ai.contexts')}</span>
+            {context?.kind === 'portfolio' ? (
+              <MarketTag scope={context.scope} />
+            ) : context ? (
+              <MarketTag market={context.market} assetType={context.asset_type} />
+            ) : null}
+          </strong>
+        </span>
+        {canReport ? (
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void generateReport()}>
+            <FileText size={14} />
+            {t('mobile.diagnosisReport')}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="icon-btn sm"
+          onClick={() => setContextOpen(true)}
+          aria-label={t('ai.contexts')}
+        >
+          <ChevronDown size={16} />
+        </button>
+      </div>
+
+      <div className="ai-thread" ref={threadRef}>
+        {needsSetup ? (
+          <div className="noconfig">
+            <h3>{t('ai.noconfigTitle')}</h3>
+            <p>{t('ai.noconfigBody')}</p>
+            <button type="button" className="btn btn-primary" onClick={onOpenSettings}>
+              {t('ai.goSettings')}
+            </button>
+          </div>
+        ) : bubbles.length || report ? (
+          <>
+            {bubbles.map((bubble, index) => (
+              <div className={`bubble ${bubble.role}`} key={index}>
+                {bubble.role === 'assistant' ? (
+                  <div className="report-box">
+                    <MarkdownReport content={bubble.content} />
+                  </div>
+                ) : (
+                  bubble.content
+                )}
+              </div>
+            ))}
+            {report ? (
+              <div className="bubble assistant">
+                <div className="report-box">
+                  <MarkdownReport content={report} />
+                </div>
+              </div>
+            ) : null}
+          </>
+        ) : (
+          <div className="ai-empty">
+            <div className="orb" />
+            <h3>{t('ai.emptyThread')}</h3>
+            <p>{t('mobile.contextHint')}</p>
+          </div>
+        )}
+      </div>
+
+      {needsSetup ? null : (
+        <div className="ai-composer">
+          <div className="composer-deck">
+            <textarea
+              rows={1}
+              value={draft}
+              placeholder={t('mobile.aiPlaceholder')}
+              onChange={(event) => setDraft(event.target.value)}
+              aria-label={t('ai.placeholder')}
+            />
+          </div>
+          <button
+            type="button"
+            className="send-btn"
+            onClick={() => void send()}
+            disabled={busy}
+            aria-label={t('ai.send')}
+          >
+            <Send size={19} />
+          </button>
+        </div>
+      )}
+
+      {contextOpen ? (
+        <Sheet
+          title={t('ai.contexts')}
+          subtitle={t('mobile.contextHint')}
+          onClose={() => setContextOpen(false)}
+        >
+          <div className="picker-search">
+            <Search size={15} />
+            <input
+              value={contextQuery}
+              onChange={(event) => setContextQuery(event.target.value)}
+              placeholder={t('portfolios.pickerSearch')}
+            />
+          </div>
+          {filteredPortfolios.length ? (
+            <div className="picker-group">
+              <span className="picker-group-label">{t('ai.contextPortfolio')}</span>
+              {filteredPortfolios.map((portfolio) => (
+                <button
+                  type="button"
+                  key={portfolio.id}
+                  className={`picker-row ${
+                    context?.kind === 'portfolio' && context.id === portfolio.id
+                      ? 'is-on'
+                      : ''
+                  }`}
+                  onClick={() =>
+                    selectContext({
+                      kind: 'portfolio',
+                      id: portfolio.id,
+                      name: portfolio.name,
+                      scope: portfolio.scope,
+                    })
+                  }
+                >
+                  <span className="who">
+                    <strong>{portfolio.name}</strong>
+                    <small>
+                      {t('mobile.positionsCount', { count: portfolio.position_count })} ·{' '}
+                      {formatPercent(portfolio.total_pnl_pct)}
+                    </small>
+                  </span>
+                  <MarketTag scope={portfolio.scope} />
+                  {context?.kind === 'portfolio' && context.id === portfolio.id ? (
+                    <Check size={16} />
+                  ) : null}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {filteredInstruments.length ? (
+            <div className="picker-group">
+              <span className="picker-group-label">{t('ai.contextInstrument')}</span>
+              {filteredInstruments.slice(0, 20).map((instrument) => (
+                <button
+                  type="button"
+                  key={`instrument-${instrument.instrument_id}`}
+                  className={`picker-row ${
+                    context?.kind === 'instrument' &&
+                    context.id === instrument.instrument_id
+                      ? 'is-on'
+                      : ''
+                  }`}
+                  onClick={() =>
+                    selectContext({
+                      kind: 'instrument',
+                      id: instrument.instrument_id,
+                      name: instrument.name,
+                      symbol: instrument.symbol,
+                      market: instrument.market,
+                      asset_type: instrument.asset_type,
+                    })
+                  }
+                >
+                  <span className="who">
+                    <strong>{instrument.name}</strong>
+                    <small>
+                      {instrument.symbol} · {t(`market.${instrument.market}`)}
+                    </small>
+                  </span>
+                  <MarketTag market={instrument.market} assetType={instrument.asset_type} />
+                  {context?.kind === 'instrument' &&
+                  context.id === instrument.instrument_id ? (
+                    <Check size={16} />
+                  ) : null}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {sessions.length ? (
+            <div className="picker-group">
+              <span className="picker-group-label">{t('ai.recentSessions')}</span>
+              {sessions.slice(0, 6).map((session) => (
+                <button
+                  type="button"
+                  className="picker-row"
+                  key={session.id}
+                  onClick={() => void openSession(session)}
+                >
+                  <span className="who">
+                    <strong>{session.title || t('ai.untitled')}</strong>
+                    <small>{t('ai.messageCount', { count: session.message_count })}</small>
+                  </span>
+                  <ChevronDown size={15} style={{ transform: 'rotate(-90deg)' }} />
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </Sheet>
+      ) : null}
+    </div>
+  )
+}

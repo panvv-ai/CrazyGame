@@ -1,0 +1,281 @@
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { api } from '../../src/crazygame/api'
+import { default as i18n, changeLanguage } from '../../src/crazygame/i18n'
+import { mobileCatchUpPortfolioReports, reloadMobileState } from '../../src/crazygame/mobileApi'
+import { isNativeCrazyGame } from '../../src/crazygame/native'
+import { useVisiblePolling } from '../../src/crazygame/useVisiblePolling'
+import type { AppSettings } from '../../src/crazygame/types'
+import { TabBar } from './components/TabBar'
+import { MobileContext } from './context'
+import { AI } from './pages/AI'
+import { Alerts } from './pages/Alerts'
+import { Overview } from './pages/Overview'
+import { PortfolioDetail } from './pages/PortfolioDetail'
+import { Portfolios } from './pages/Portfolios'
+import { Settings } from './pages/Settings'
+import { Watchlist } from './pages/Watchlist'
+import { ModalHost } from './sheets/ModalHost'
+import type { AlertTab, ModalState, Route, Tab, ToastItem } from './types'
+
+export default function App() {
+  const { t } = useTranslation()
+  const [tab, setTab] = useState<Tab>('overview')
+  const [stack, setStack] = useState<Route[]>([])
+  const [modal, setModal] = useState<ModalState | null>(null)
+  const [toasts, setToasts] = useState<ToastItem[]>([])
+  const [settings, setSettings] = useState<AppSettings | null>(null)
+  const [unread, setUnread] = useState(0)
+  const [refreshKey, setRefreshKey] = useState(0)
+  const [alertTab, setAlertTab] = useState<AlertTab>('targets')
+  const [aiPreset, setAiPreset] = useState<number | undefined>(undefined)
+  const scrollRef = useRef<HTMLDivElement>(null)
+
+  const bump = useCallback(() => setRefreshKey((value) => value + 1), [])
+
+  const notify = useCallback((message: string) => {
+    const id = Date.now() + Math.random()
+    setToasts((current) => [...current, { id, message }])
+    window.setTimeout(() => {
+      setToasts((current) => current.filter((item) => item.id !== id))
+    }, 2200)
+  }, [])
+
+  const refreshUnread = useCallback(() => {
+    if (isNativeCrazyGame()) reloadMobileState()
+    api
+      .inbox(true)
+      .then((payload) => setUnread(payload.unread_count))
+      .catch(() => undefined)
+  }, [])
+
+  useEffect(() => {
+    api
+      .settings()
+      .then((payload) => {
+        setSettings(payload)
+        if (payload.language !== i18n.language) {
+          void changeLanguage(payload.language)
+        }
+      })
+      .catch(() => undefined)
+  }, [])
+
+  useEffect(() => {
+    refreshUnread()
+    const onChange = () => refreshUnread()
+    window.addEventListener('crazygame:inbox-changed', onChange)
+    return () => window.removeEventListener('crazygame:inbox-changed', onChange)
+  }, [refreshUnread])
+
+  useVisiblePolling(refreshUnread, 60_000)
+
+  useEffect(() => {
+    if (!isNativeCrazyGame()) return
+    void mobileCatchUpPortfolioReports()
+      .then(() => {
+        bump()
+        refreshUnread()
+      })
+      .catch(() => undefined)
+  }, [bump, refreshUnread])
+
+  useEffect(() => {
+    const onBack = (event: Event) => {
+      if (event.defaultPrevented) return
+      if (modal) {
+        event.preventDefault()
+        setModal(null)
+        return
+      }
+      if (stack.length) {
+        event.preventDefault()
+        setStack((current) => current.slice(0, -1))
+      }
+    }
+    window.addEventListener('crazygame:back', onBack)
+    return () => window.removeEventListener('crazygame:back', onBack)
+  }, [modal, stack.length])
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 })
+  }, [tab, stack.length])
+
+  useEffect(() => {
+    const element = scrollRef.current
+    if (!element) return
+    if (modal) element.style.overflow = 'hidden'
+    else element.style.overflow = ''
+    return () => {
+      element.style.overflow = ''
+    }
+  }, [modal])
+
+  const openModal = useCallback((next: ModalState) => setModal(next), [])
+  const closeModal = useCallback(() => setModal(null), [])
+
+  const dismissDisclaimer = useCallback(() => {
+    if (!settings) return
+    const next = { ...settings, disclaimer_dismissed: true }
+    setSettings(next)
+    api.updateSettings(next).catch(() => undefined)
+  }, [settings])
+
+  const selectTab = useCallback((next: Tab) => {
+    setTab(next)
+    setStack([])
+    setModal(null)
+    setAiPreset(undefined)
+  }, [])
+
+  const push = useCallback((route: Route) => {
+    setStack((current) => [...current, route])
+  }, [])
+
+  const consumeAiPreset = useCallback(() => setAiPreset(undefined), [])
+
+  const pop = useCallback(() => {
+    setStack((current) => current.slice(0, -1))
+  }, [])
+
+  const view: Route | { view: Tab } = stack.length
+    ? stack[stack.length - 1]
+    : { view: tab }
+  const isSettings = view.view === 'settings'
+  const isAI = view.view === 'ai'
+  const scrollClass = `app-scroll${isAI ? ' is-fixed' : ''}${isSettings ? ' no-tabbar' : ''}`
+
+  const openMessages = useCallback(() => {
+    setTab('alerts')
+    setStack([])
+    setAlertTab('messages')
+  }, [])
+
+  let page: ReactElement
+  if (view.view === 'portfolioDetail') {
+    page = (
+      <PortfolioDetail
+        portfolioId={view.id}
+        onBack={pop}
+        onOpenSettings={() => push({ view: 'settings' })}
+      />
+    )
+  } else if (view.view === 'settings') {
+    page = <Settings onBack={pop} />
+  } else if (view.view === 'overview') {
+    page = (
+      <Overview
+        onOpenPortfolio={(id) => push({ view: 'portfolioDetail', id })}
+        onOpenMessages={openMessages}
+        onNewPortfolio={() => openModal({ type: 'newPortfolio' })}
+        onOpenSettings={() => push({ view: 'settings' })}
+      />
+    )
+  } else if (view.view === 'watchlist') {
+    page = (
+      <Watchlist
+        onOpenInstrument={(item) => openModal({ type: 'instrument', item })}
+        onNewAlert={(instrumentId) =>
+          openModal({ type: 'alertForm', presetInstrumentId: instrumentId })
+        }
+        onRemove={(item) => openModal({ type: 'removeWatch', item })}
+        onOpenSettings={() => push({ view: 'settings' })}
+      />
+    )
+  } else if (view.view === 'portfolios') {
+    page = (
+      <Portfolios
+        onOpenPortfolio={(id) => push({ view: 'portfolioDetail', id })}
+        onNewPortfolio={() => openModal({ type: 'newPortfolio' })}
+        onOpenSettings={() => push({ view: 'settings' })}
+      />
+    )
+  } else if (view.view === 'ai') {
+    page = (
+      <AI
+        onOpenSettings={() => push({ view: 'settings' })}
+        presetInstrumentId={aiPreset}
+        onPresetConsumed={consumeAiPreset}
+      />
+    )
+  } else {
+    page = (
+      <Alerts
+        initialTab={alertTab}
+        onTabChange={setAlertTab}
+        onOpenSettings={() => push({ view: 'settings' })}
+      />
+    )
+  }
+
+  const contextValue = {
+    t,
+    language: i18n.language,
+    notify,
+    refreshKey,
+    bump,
+    openModal,
+    closeModal,
+    settings,
+    setSettings,
+    unread,
+    refreshUnread,
+    showDisclaimer: Boolean(settings && !settings.disclaimer_dismissed),
+    dismissDisclaimer,
+    scrollRef,
+  }
+
+  return (
+    <MobileContext.Provider value={contextValue}>
+      <div className="mobile-app">
+        <div className="aurora" aria-hidden="true">
+          <span className="a1" />
+          <span className="a2" />
+          <span className="a3" />
+          <span className="a4" />
+          <div className="grid" />
+          <div className="horizon" />
+          <div className="noise" />
+        </div>
+        <div className={scrollClass} ref={scrollRef}>
+          {page}
+        </div>
+        {!isSettings ? (
+          <TabBar
+            active={tab}
+            unread={unread}
+            hasNewPortfolio={false}
+            onSelect={selectTab}
+          />
+        ) : null}
+        {modal ? (
+          <div className="overlay-root">
+            <ModalHost
+              modal={modal}
+              onClose={closeModal}
+              onSaved={() => {
+                bump()
+                refreshUnread()
+              }}
+              notify={notify}
+              onAskAi={(instrumentId) => {
+                setModal(null)
+                setStack([])
+                setTab('ai')
+                setAiPreset(instrumentId)
+              }}
+            />
+          </div>
+        ) : null}
+        <div className="toast-root" aria-live="polite">
+          {toasts.map((toast) => (
+            <div className="toast" key={toast.id}>
+              {toast.message}
+            </div>
+          ))}
+        </div>
+      </div>
+    </MobileContext.Provider>
+  )
+}

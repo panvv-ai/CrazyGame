@@ -10,6 +10,7 @@ import {
   mobileChatStream,
   mobileDeleteReport,
   mobileDeleteSession,
+  mobilePortfolioReport,
   mobileReport,
   mobileReports,
   mobileReportStream,
@@ -133,6 +134,7 @@ async function streamRequest(
           message: string
           session_id?: string
           instrument_id?: number
+          portfolio_id?: number
         },
         onEvent,
         signal
@@ -175,7 +177,7 @@ export const aiApi = {
 
   portfolioReport: (portfolioId: number) =>
     isNativeCrazyGame()
-      ? Promise.reject(new Error('portfolio_report_unsupported'))
+      ? mobilePortfolioReport(portfolioId)
       : jsonRequest<PortfolioReport>(`/ai/portfolio/${portfolioId}/report`, {
           method: 'POST',
         }),

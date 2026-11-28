@@ -42,6 +42,9 @@ class NativeBridge(
     fun readState(): String = store.readState()
 
     @JavascriptInterface
+    fun getVersion(): String = BuildConfig.VERSION_NAME
+
+    @JavascriptInterface
     fun writeState(value: String): Boolean = runCatching {
         store.writeState(value)
         true

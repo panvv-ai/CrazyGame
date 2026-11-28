@@ -11,14 +11,38 @@ import type {
   GroupMember,
   GroupPoint,
   Holding,
+  InboxMessage,
   Instrument,
   NotifyChannel,
+  OverviewAggregate,
+  OverviewInsight,
+  PortfolioDetail,
+  PortfolioPosition,
+  PortfolioReport,
+  PortfolioScope,
+  PortfolioSummary,
+  PortfolioTrade,
   Quote,
+  RankingItem,
   RecognizedInstrument,
   WatchlistItem,
   WatchlistKind,
+  WatchlistMover,
 } from './types'
-import { instrumentScope } from './lib'
+import { formatDateTime, freshnessLabelKey, instrumentScope } from './lib'
+import {
+  PORTFOLIO_CURRENCY,
+  buildReportPayload,
+  computeMetrics,
+  portfolioScopeOf,
+  positiveStreak,
+  positionsFromTrades,
+  round,
+  seriesFromPrices,
+  singlePortfolioScope,
+  type TradeLike,
+} from './mobilePortfolio'
+import i18n from './i18n'
 import {
   cancelNativeRequest,
   nativeAiStream,
@@ -100,6 +124,63 @@ interface StoredSession {
   messages: AIChatMessage[]
 }
 
+interface StoredPortfolio {
+  id: number
+  name: string
+  description: string
+  scope: PortfolioScope
+  currency: string
+  capital: number | null
+  report_subscribed: boolean
+  report_push_enabled: boolean
+  report_push_channel_ids: number[]
+  report_push_frequency_days: number
+  report_last_pushed_on: string | null
+  sort_order: number
+  created_at: string
+  updated_at: string
+}
+
+interface StoredPortfolioTrade {
+  id: number
+  portfolio_id: number
+  instrument_id: number
+  side: 'buy' | 'sell'
+  trade_date: string
+  input_mode: 'amount' | 'shares'
+  quantity: number
+  amount: number
+  price: number
+  note: string
+  priced_at: string
+  created_at: string
+}
+
+interface StoredPortfolioReport {
+  id: number
+  portfolio_id: number
+  trade_date: string
+  status: 'success' | 'failed'
+  content_markdown: string
+  model_label: string
+  error: string
+  payload: PortfolioReport['payload']
+  generated_at: string
+  notified_at: string | null
+}
+
+interface StoredInboxMessage {
+  id: number
+  kind: 'report' | 'alert' | 'system'
+  title: string
+  summary: string
+  body: string
+  ref_kind: string
+  ref_id: number | null
+  read_at: string | null
+  created_at: string
+}
+
 interface MobileState {
   version: 1
   instruments: StoredInstrument[]
@@ -109,6 +190,10 @@ interface MobileState {
   alerts: StoredAlert[]
   alert_hits: StoredHit[]
   channels: NotifyChannel[]
+  portfolios: StoredPortfolio[]
+  portfolio_trades: StoredPortfolioTrade[]
+  portfolio_reports: StoredPortfolioReport[]
+  inbox: StoredInboxMessage[]
   settings: AppSettings
   quotes: Record<string, Quote>
   series: Record<string, Array<{ date: string; value: number }>>
@@ -142,6 +227,10 @@ function emptyState(): MobileState {
         enabled: true,
       },
     ],
+    portfolios: [],
+    portfolio_trades: [],
+    portfolio_reports: [],
+    inbox: [],
     settings: defaultSettings,
     quotes: {},
     series: {},
@@ -197,6 +286,10 @@ export function initializeMobileRuntime() {
     state.alerts.some((rule) => rule.enabled),
     15
   )
+}
+
+export function reloadMobileState() {
+  cachedState = null
 }
 
 function nextId(state: MobileState, table: string) {
@@ -588,6 +681,719 @@ async function seriesFor(
   }
 }
 
+interface MarketCache {
+  quotes: Map<string, Quote>
+  histories: Map<string, Array<{ date: string; value: number }>>
+}
+
+function newMarketCache(): MarketCache {
+  return { quotes: new Map(), histories: new Map() }
+}
+
+async function cacheQuotes(
+  state: MobileState,
+  instruments: StoredInstrument[],
+  cache: MarketCache
+): Promise<Map<number, Quote>> {
+  const missing = instruments.filter((item) => !cache.quotes.has(instrumentKey(item)))
+  if (missing.length) {
+    const fetched = await quotesFor(state, missing)
+    for (const [key, quote] of Object.entries(fetched)) cache.quotes.set(key, quote)
+  }
+  const byId = new Map<number, Quote>()
+  for (const instrument of instruments) {
+    const quote = cache.quotes.get(instrumentKey(instrument))
+    if (quote) byId.set(instrument.id, quote)
+  }
+  return byId
+}
+
+async function cacheHistory(
+  state: MobileState,
+  instrument: StoredInstrument,
+  days: number,
+  cache: MarketCache
+): Promise<Array<{ date: string; value: number }>> {
+  const key = `${instrumentKey(instrument)}:${days}`
+  const cached = cache.histories.get(key)
+  if (cached) return cached
+  const points = await seriesFor(state, instrument, days)
+  cache.histories.set(key, points)
+  return points
+}
+
+function portfolioRows(state: MobileState, portfolioId: number): StoredPortfolioTrade[] {
+  return state.portfolio_trades
+    .filter((row) => row.portfolio_id === portfolioId)
+    .sort((a, b) => {
+      const byDate = a.trade_date.localeCompare(b.trade_date)
+      return byDate !== 0 ? byDate : a.id - b.id
+    })
+}
+
+function tradeLike(row: StoredPortfolioTrade): TradeLike {
+  return {
+    id: row.id,
+    instrument_id: row.instrument_id,
+    side: row.side,
+    trade_date: row.trade_date,
+    quantity: row.quantity,
+    amount: row.amount,
+    price: row.price,
+  }
+}
+
+function portfolioInstruments(
+  state: MobileState,
+  rows: StoredPortfolioTrade[]
+): StoredInstrument[] {
+  const seen = new Set<number>()
+  const items: StoredInstrument[] = []
+  for (const row of rows) {
+    if (seen.has(row.instrument_id)) continue
+    seen.add(row.instrument_id)
+    const instrument = findInstrument(state, row.instrument_id)
+    if (instrument) items.push(instrument)
+  }
+  return items
+}
+
+async function portfolioPrices(
+  state: MobileState,
+  instruments: StoredInstrument[],
+  days: number,
+  cache: MarketCache
+): Promise<Map<number, Map<string, number>>> {
+  const entries = await Promise.all(
+    instruments.map(async (instrument) => {
+      const points = await cacheHistory(state, instrument, days, cache)
+      return [
+        instrument.id,
+        new Map(
+          points
+            .filter((point) => Number.isFinite(point.value) && point.value > 0)
+            .map((point) => [point.date, point.value])
+        ),
+      ] as const
+    })
+  )
+  return new Map(entries)
+}
+
+async function portfolioSeriesPoints(
+  state: MobileState,
+  portfolio: StoredPortfolio,
+  days: number,
+  cache: MarketCache
+) {
+  const rows = portfolioRows(state, portfolio.id)
+  const trades = rows.map(tradeLike)
+  if (!trades.length) return []
+  const prices = await portfolioPrices(
+    state,
+    portfolioInstruments(state, rows),
+    days,
+    cache
+  )
+  return seriesFromPrices(trades, prices, portfolio.capital)
+}
+
+function subscriptionView(portfolio: StoredPortfolio) {
+  return {
+    in_app: true,
+    push_enabled: portfolio.report_push_enabled,
+    channel_ids: portfolio.report_push_channel_ids,
+    frequency_days: portfolio.report_push_frequency_days,
+    last_pushed_on: portfolio.report_last_pushed_on,
+    report_time: '16:30',
+  }
+}
+
+async function portfolioSummary(
+  state: MobileState,
+  portfolio: StoredPortfolio,
+  cache: MarketCache,
+  includeStreak = true
+): Promise<PortfolioSummary> {
+  const rows = portfolioRows(state, portfolio.id)
+  const trades = rows.map(tradeLike)
+  const instruments = portfolioInstruments(state, rows)
+  const quotes = await cacheQuotes(state, instruments, cache)
+  const metrics = computeMetrics(trades, quotes, portfolio.capital)
+  const streak = includeStreak
+    ? positiveStreak(await portfolioSeriesPoints(state, portfolio, 60, cache))
+    : 0
+  return {
+    id: portfolio.id,
+    name: portfolio.name,
+    description: portfolio.description,
+    scope: portfolio.scope,
+    currency: portfolio.currency,
+    capital: portfolio.capital,
+    report_subscribed: portfolio.report_subscribed,
+    subscription: subscriptionView(portfolio),
+    created_at: portfolio.created_at,
+    ...metrics,
+    streak,
+  }
+}
+
+async function portfolioDetailData(
+  state: MobileState,
+  portfolio: StoredPortfolio,
+  cache: MarketCache
+): Promise<PortfolioDetail> {
+  const summary = await portfolioSummary(state, portfolio, cache)
+  const rows = portfolioRows(state, portfolio.id)
+  const trades = rows.map(tradeLike)
+  const positions = positionsFromTrades(trades)
+  const instruments = portfolioInstruments(state, rows)
+  const instrumentById = new Map(instruments.map((item) => [item.id, item]))
+  const quotes = await cacheQuotes(state, instruments, cache)
+  const totalValue = summary.market_value || 0
+  const items: PortfolioPosition[] = []
+  for (const position of positions.values()) {
+    if (position.quantity <= 0) continue
+    const instrument = instrumentById.get(position.instrument_id)
+    if (!instrument) continue
+    const quote = quotes.get(instrument.id) ?? null
+    const currentPrice = quote?.current_price ?? null
+    const value = currentPrice === null ? null : position.quantity * currentPrice
+    items.push({
+      instrument_id: instrument.id,
+      symbol: instrument.symbol,
+      name: instrument.name,
+      market: instrument.market,
+      asset_type: instrument.asset_type,
+      quantity: round(position.quantity, 6),
+      average_cost: round(
+        position.quantity > 0 ? position.cost_basis / position.quantity : 0,
+        6
+      ),
+      current_price: currentPrice,
+      market_value: value === null ? null : round(value, 2),
+      unrealized_pnl:
+        value === null ? null : round(value - position.cost_basis, 2),
+      weight: value !== null && totalValue > 0 ? round(value / totalValue, 4) : null,
+      quote,
+    })
+  }
+  items.sort((a, b) => (b.market_value ?? 0) - (a.market_value ?? 0))
+  const tradesView: PortfolioTrade[] = [...rows]
+    .sort((a, b) => {
+      const byDate = b.trade_date.localeCompare(a.trade_date)
+      return byDate !== 0 ? byDate : b.id - a.id
+    })
+    .slice(0, 50)
+    .map((row) => {
+      const instrument = findInstrument(state, row.instrument_id)
+      return {
+        id: row.id,
+        instrument_id: row.instrument_id,
+        name: instrument?.name ?? '',
+        symbol: instrument?.symbol ?? '',
+        side: row.side,
+        trade_date: row.trade_date,
+        input_mode: row.input_mode,
+        quantity: round(row.quantity, 6),
+        amount: round(row.amount, 2),
+        price: row.price,
+        note: row.note,
+        priced_at: row.priced_at,
+      }
+    })
+  return { ...summary, positions: items, trades: tradesView }
+}
+
+function portfolioReportView(row: StoredPortfolioReport): PortfolioReport {
+  return {
+    id: row.id,
+    portfolio_id: row.portfolio_id,
+    trade_date: row.trade_date,
+    status: row.status,
+    content_markdown: row.content_markdown,
+    model_label: row.model_label,
+    error: row.error,
+    generated_at: row.generated_at,
+    payload: row.payload,
+  }
+}
+
+function reportInboxTitle(portfolio: StoredPortfolio, tradeDate: string) {
+  return i18n.t('mobile.report.inboxTitle', {
+    name: portfolio.name,
+    date: tradeDate,
+  })
+}
+
+function reportInboxSummary(payload: PortfolioReport['payload']) {
+  return i18n.t('mobile.report.inboxSummary', {
+    pnl: signed(payload.day_pnl),
+    pct: signed(payload.day_pnl_pct),
+    streak: payload.streak,
+  })
+}
+
+function signed(value: number | null | undefined, digits = 2) {
+  if (value === null || value === undefined || Number.isNaN(value)) return '--'
+  return `${value > 0 ? '+' : ''}${value.toFixed(digits)}`
+}
+
+function reportDataMarkdown(
+  portfolio: StoredPortfolio,
+  payload: PortfolioReport['payload'],
+  language: string
+) {
+  const head = i18n.t('mobile.report.head', { name: portfolio.name, lng: language })
+  const lines = [
+    head,
+    '',
+    i18n.t('mobile.report.marketLine', {
+      value: payload.market_value.toFixed(2),
+      pnl: signed(payload.day_pnl),
+      pct: signed(payload.day_pnl_pct),
+      lng: language,
+    }),
+    i18n.t('mobile.report.totalLine', {
+      pct: signed(payload.total_pnl_pct),
+      position: Math.round((payload.position_ratio ?? 0) * 1000) / 10,
+      lng: language,
+    }),
+    i18n.t('mobile.report.streakLine', {
+      streak: payload.streak,
+      ranking: payload.ranking_position ?? '--',
+      total: payload.ranking_total,
+      lng: language,
+    }),
+    '',
+    i18n.t('mobile.report.positions', { lng: language }),
+    '',
+  ]
+  for (const member of payload.members) {
+    lines.push(
+      i18n.t('mobile.report.memberLine', {
+        name: member.name,
+        symbol: member.symbol,
+        weight: Math.round((member.weight ?? 0) * 1000) / 10,
+        lng: language,
+      })
+    )
+  }
+  lines.push('', i18n.t('mobile.report.notice', { lng: language }))
+  return lines.join('\n')
+}
+
+function reportMessages(
+  portfolio: StoredPortfolio,
+  payload: PortfolioReport['payload'],
+  language: string
+) {
+  const instruction =
+    language === 'en-US'
+      ? 'Write the report in English.'
+      : i18n.t('mobile.report.languageInstruction')
+  return [
+    {
+      role: 'system',
+      content:
+        'You are a long-term portfolio reviewer. Do not predict prices. Produce concise Markdown covering performance, position sizing, concentration and two or three concrete observations. End with a one-line disclaimer that this is not investment advice.',
+    },
+    {
+      role: 'user',
+      content:
+        instruction +
+        '\n\n' +
+        JSON.stringify({ name: portfolio.name, ...payload }, null, 2),
+    },
+  ]
+}
+
+function addInboxMessage(
+  state: MobileState,
+  message: Omit<StoredInboxMessage, 'id' | 'read_at' | 'created_at'>
+): StoredInboxMessage {
+  const row: StoredInboxMessage = {
+    ...message,
+    id: nextId(state, 'inbox'),
+    read_at: null,
+    created_at: new Date().toISOString(),
+  }
+  state.inbox.unshift(row)
+  return row
+}
+
+function hasReportMessage(state: MobileState, portfolioId: number, tradeDate: string) {
+  return state.inbox.some(
+    (item) =>
+      item.kind === 'report' &&
+      item.ref_kind === 'portfolio' &&
+      item.ref_id === portfolioId &&
+      item.title.includes(tradeDate)
+  )
+}
+
+async function pushPortfolioReport(
+  state: MobileState,
+  portfolio: StoredPortfolio,
+  tradeDate: string,
+  title: string,
+  content: string
+) {
+  if (!portfolio.report_push_enabled) return
+  if (!portfolio.report_push_channel_ids.length) return
+  if (portfolio.report_last_pushed_on) {
+    const elapsed =
+      (Date.parse(`${tradeDate}T00:00:00Z`) -
+        Date.parse(`${portfolio.report_last_pushed_on}T00:00:00Z`)) /
+      86_400_000
+    if (elapsed < portfolio.report_push_frequency_days) return
+  }
+  const bridge = nativeBridge()
+  if (!bridge) return
+  let delivered = false
+  for (const channel of state.channels) {
+    if (!portfolio.report_push_channel_ids.includes(channel.id)) continue
+    if (!channel.enabled || channel.type === 'local') continue
+    try {
+      const result = JSON.parse(
+        bridge.sendNotification(JSON.stringify(channel), title, content)
+      ) as { ok?: boolean }
+      if (result.ok) delivered = true
+    } catch {
+      // A single channel failure does not block the others.
+    }
+  }
+  if (delivered) portfolio.report_last_pushed_on = tradeDate
+}
+
+function portfolioTradeView(
+  state: MobileState,
+  row: StoredPortfolioTrade
+): PortfolioTrade {
+  const instrument = findInstrument(state, row.instrument_id)
+  return {
+    id: row.id,
+    instrument_id: row.instrument_id,
+    name: instrument?.name ?? '',
+    symbol: instrument?.symbol ?? '',
+    side: row.side,
+    trade_date: row.trade_date,
+    input_mode: row.input_mode,
+    quantity: round(row.quantity, 6),
+    amount: round(row.amount, 2),
+    price: row.price,
+    note: row.note,
+    priced_at: row.priced_at,
+  }
+}
+
+async function priceForTradeDate(
+  state: MobileState,
+  instrument: StoredInstrument,
+  tradeDate: string,
+  cache: MarketCache
+) {
+  const points = await cacheHistory(state, instrument, 3650, cache)
+  const usable = points.filter((point) => Number.isFinite(point.value) && point.value > 0)
+  if (!usable.length) throw new Error('price_unavailable')
+  const exact = usable.find((point) => point.date === tradeDate)
+  if (exact) return { price: exact.value, pricedAt: exact.date }
+  const earlier = usable.filter((point) => point.date <= tradeDate)
+  if (earlier.length) {
+    const point = earlier[earlier.length - 1]
+    return { price: point.value, pricedAt: point.date }
+  }
+  const earliest = usable[0]
+  return { price: earliest.value, pricedAt: earliest.date }
+}
+
+function tradeInstrumentPayload(body: Record<string, unknown>) {
+  const raw = body.instrument as
+    | { symbol?: unknown; name?: unknown; market?: unknown; asset_type?: unknown }
+    | undefined
+  if (!raw || typeof raw.symbol !== 'string' || typeof raw.market !== 'string') {
+    return null
+  }
+  const market = raw.market as Instrument['market']
+  const assetType = (raw.asset_type as Instrument['asset_type']) ?? 'stock'
+  const currency =
+    market === 'HK' ? 'HKD' : market === 'US' ? 'USD' : 'CNY'
+  return {
+    symbol: raw.symbol,
+    name: typeof raw.name === 'string' && raw.name ? raw.name : raw.symbol,
+    market,
+    asset_type: assetType,
+    currency,
+    quote_mode:
+      assetType === 'open_end_fund'
+        ? ('nav' as const)
+        : market === 'FUND'
+          ? ('estimated' as const)
+          : ('realtime' as const),
+  } satisfies Instrument
+}
+
+async function addPortfolioTrade(
+  state: MobileState,
+  portfolio: StoredPortfolio,
+  body: Record<string, unknown>
+) {
+  let instrument: StoredInstrument | undefined
+  if (body.instrument_id != null) {
+    instrument = findInstrument(state, Number(body.instrument_id))
+  } else {
+    const payload = tradeInstrumentPayload(body)
+    if (payload) instrument = normalizeInstrument(state, payload)
+  }
+  if (!instrument) throw new Error('instrument_required')
+
+  const scope = portfolioScopeOf(instrument)
+  const existing = portfolioRows(state, portfolio.id)
+  if (!existing.length) {
+    portfolio.scope = scope
+    portfolio.currency = PORTFOLIO_CURRENCY[scope] ?? 'CNY'
+  } else if (portfolio.scope !== scope) {
+    throw new Error('scope_mismatch')
+  }
+
+  const tradeDate = String(body.trade_date ?? '')
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(tradeDate) || Number.isNaN(Date.parse(`${tradeDate}T00:00:00Z`))) {
+    throw new Error('invalid_trade_date')
+  }
+  const cache = newMarketCache()
+  const priced = await priceForTradeDate(state, instrument, tradeDate, cache)
+  const side = body.side === 'sell' ? 'sell' : 'buy'
+  const inputMode = body.input_mode === 'shares' ? 'shares' : 'amount'
+  const amount = body.amount == null ? null : Number(body.amount)
+  const quantity = body.quantity == null ? null : Number(body.quantity)
+  let resolvedQuantity = 0
+  let resolvedAmount = 0
+  if (inputMode === 'amount') {
+    if (!amount || amount <= 0) throw new Error('amount_required')
+    resolvedQuantity = amount / priced.price
+    resolvedAmount = amount
+  } else {
+    if (!quantity || quantity <= 0) throw new Error('quantity_required')
+    resolvedQuantity = quantity
+    resolvedAmount = resolvedQuantity * priced.price
+  }
+
+  const candidate: TradeLike = {
+    instrument_id: instrument.id,
+    side,
+    trade_date: tradeDate,
+    quantity: resolvedQuantity,
+    amount: resolvedAmount,
+    price: priced.price,
+  }
+  try {
+    positionsFromTrades([...existing.map(tradeLike), candidate])
+  } catch {
+    throw new Error('insufficient_position')
+  }
+
+  const row: StoredPortfolioTrade = {
+    id: nextId(state, 'portfolio_trades'),
+    portfolio_id: portfolio.id,
+    instrument_id: instrument.id,
+    side,
+    trade_date: tradeDate,
+    input_mode: inputMode,
+    quantity: resolvedQuantity,
+    amount: resolvedAmount,
+    price: priced.price,
+    note: String(body.note ?? ''),
+    priced_at: priced.pricedAt,
+    created_at: new Date().toISOString(),
+  }
+  state.portfolio_trades.push(row)
+  portfolio.updated_at = new Date().toISOString()
+  saveState(state)
+  return portfolioTradeView(state, row)
+}
+
+async function generatePortfolioReportInternal(
+  state: MobileState,
+  portfolio: StoredPortfolio,
+  tradeDate: string,
+  language: string,
+  options: { force?: boolean; persist?: boolean } = {}
+): Promise<PortfolioReport> {
+  const { force = false, persist = true } = options
+  if (persist && !force) {
+    const existing = state.portfolio_reports.find(
+      (row) =>
+        row.portfolio_id === portfolio.id &&
+        row.trade_date === tradeDate &&
+        row.status === 'success'
+    )
+    if (existing) return portfolioReportView(existing)
+  }
+  const cache = newMarketCache()
+  const detail = await portfolioDetailData(state, portfolio, cache)
+  const summaries = await Promise.all(
+    state.portfolios.map((item) => portfolioSummary(state, item, cache, true))
+  )
+  const ranked = summaries
+    .filter((item) => item.total_pnl_pct !== null)
+    .sort((a, b) => (b.total_pnl_pct ?? 0) - (a.total_pnl_pct ?? 0))
+  const rankingPosition =
+    ranked.findIndex((item) => item.id === portfolio.id) >= 0
+      ? ranked.findIndex((item) => item.id === portfolio.id) + 1
+      : null
+  const payload = buildReportPayload(
+    detail,
+    detail.streak,
+    rankingPosition,
+    ranked.length
+  )
+  let content = reportDataMarkdown(portfolio, payload, language)
+  let modelLabel = ''
+  let errorText = ''
+  if (state.settings.ai.api_key.trim()) {
+    try {
+      let streamed = ''
+      await nativeAiStream(
+        reportMessages(portfolio, payload, language),
+        (event) => {
+          if (event.type === 'delta') streamed += event.content ?? ''
+          if (event.type === 'error') throw new Error(event.code || 'ai_provider_error')
+        },
+        undefined,
+        state.settings.ai
+      )
+      if (streamed.trim()) {
+        content =
+          streamed.trimEnd() +
+          '\n\n' +
+          i18n.t('mobile.report.notice', { lng: language })
+        modelLabel = state.settings.ai.model
+      }
+    } catch (error) {
+      errorText = error instanceof Error ? error.message : 'ai_report_failed'
+    }
+  }
+
+  if (!persist) {
+    return {
+      id: -1,
+      portfolio_id: portfolio.id,
+      trade_date: tradeDate,
+      status: 'success',
+      content_markdown: content,
+      model_label: modelLabel,
+      error: errorText,
+      generated_at: new Date().toISOString(),
+      payload,
+    }
+  }
+
+  let row = state.portfolio_reports.find(
+    (item) => item.portfolio_id === portfolio.id && item.trade_date === tradeDate
+  )
+  if (!row) {
+    row = {
+      id: nextId(state, 'portfolio_reports'),
+      portfolio_id: portfolio.id,
+      trade_date: tradeDate,
+      status: 'success',
+      content_markdown: content,
+      model_label: modelLabel,
+      error: errorText,
+      payload,
+      generated_at: new Date().toISOString(),
+      notified_at: null,
+    }
+    state.portfolio_reports.unshift(row)
+  } else {
+    row.status = 'success'
+    row.content_markdown = content
+    row.model_label = modelLabel
+    row.error = errorText
+    row.payload = payload
+    row.generated_at = new Date().toISOString()
+  }
+
+  if (!hasReportMessage(state, portfolio.id, tradeDate)) {
+    const title = reportInboxTitle(portfolio, tradeDate)
+    addInboxMessage(state, {
+      kind: 'report',
+      title,
+      summary: reportInboxSummary(payload),
+      body: content,
+      ref_kind: 'portfolio',
+      ref_id: portfolio.id,
+    })
+    row.notified_at = new Date().toISOString()
+    await pushPortfolioReport(state, portfolio, tradeDate, title, content)
+  }
+  saveState(state)
+  return portfolioReportView(row)
+}
+
+export async function mobileCatchUpPortfolioReports() {
+  const bridge = nativeBridge()
+  if (!bridge) return
+  const state = readState()
+  const now = new Date()
+  const weekday = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Shanghai',
+    weekday: 'short',
+  }).format(now)
+  if (weekday === 'Sat' || weekday === 'Sun') return
+  const time = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Shanghai',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(now)
+  if (time < '16:30') return
+  const tradeDate = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+  }).format(now)
+  for (const portfolio of state.portfolios) {
+    if (!portfolio.report_subscribed) continue
+    const exists = state.portfolio_reports.some(
+      (row) =>
+        row.portfolio_id === portfolio.id &&
+        row.trade_date === tradeDate &&
+        row.status === 'success'
+    )
+    if (exists) continue
+    try {
+      await generatePortfolioReportInternal(
+        state,
+        portfolio,
+        tradeDate,
+        state.settings.language,
+        { persist: true }
+      )
+    } catch {
+      // Catch-up must not block the rest of the portfolios.
+    }
+  }
+  saveState(state)
+}
+
+export async function mobilePortfolioReport(
+  portfolioId: number,
+  tradeDate?: string
+): Promise<PortfolioReport> {
+  const state = readState()
+  const portfolio = state.portfolios.find((item) => item.id === portfolioId)
+  if (!portfolio) throw new Error('portfolio_not_found')
+  const date =
+    tradeDate ||
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(
+      new Date()
+    )
+  return generatePortfolioReportInternal(state, portfolio, date, state.settings.language, {
+    force: true,
+    persist: false,
+  })
+}
+
+
 function normalizedMembers(state: MobileState, group: StoredGroup) {
   const members = group.member_ids
     .map((member) => ({
@@ -771,8 +1577,9 @@ async function scanRule(
     rule.direction === 'above' ? observed > rule.threshold : observed < rule.threshold
   if (!matches) return 'condition_not_met'
   rule.last_triggered_at = now.toISOString()
+  const hitId = nextId(state, 'alert_hits')
   state.alert_hits.unshift({
-    id: nextId(state, 'alert_hits'),
+    id: hitId,
     rule_id: rule.id,
     instrument_id: instrument.id,
     triggered_at: now.toISOString(),
@@ -780,6 +1587,47 @@ async function scanRule(
     snapshot: quote,
   })
   nativeBridge()?.notify(rule.name || instrument.name, `${instrument.name} ${observed}`)
+  const language = state.settings.language
+  const priceText =
+    quote.current_price === null ? '--' : quote.current_price.toFixed(2)
+  const changeText =
+    quote.change_pct === null
+      ? '--'
+      : `${quote.change_pct > 0 ? '+' : ''}${quote.change_pct.toFixed(2)}%`
+  const title = i18n.t('mobile.alert.title', {
+    name: instrument.name,
+    symbol: instrument.symbol,
+    lng: language,
+  })
+  const summary = i18n.t('mobile.alert.summary', {
+    name: instrument.name,
+    price: priceText,
+    change: changeText,
+    lng: language,
+  })
+  const bodyLines = []
+  if (rule.name) {
+    bodyLines.push(
+      i18n.t('mobile.alert.ruleLine', { rule: rule.name, lng: language })
+    )
+  }
+  bodyLines.push(
+    i18n.t('mobile.alert.priceLine', { price: priceText, lng: language }),
+    i18n.t('mobile.alert.changeLine', { change: changeText, lng: language }),
+    i18n.t('mobile.alert.dataLine', {
+      freshness: i18n.t(freshnessLabelKey(quote.freshness), { lng: language }),
+      time: formatDateTime(quote.as_of, language),
+      lng: language,
+    })
+  )
+  addInboxMessage(state, {
+    kind: 'alert',
+    title,
+    summary,
+    body: bodyLines.join('\n'),
+    ref_kind: 'alert',
+    ref_id: hitId,
+  })
   return 'triggered'
 }
 
@@ -835,16 +1683,17 @@ export async function mobileApiRequest<T>(
   }
 
   if (url.pathname === '/watchlist/order' && method === 'PUT') {
-    const kind = body.kind as WatchlistKind
+    const kind = body.kind as WatchlistKind | 'all'
     const ids = (body.item_ids as number[]) ?? []
+    const matches = (row: StoredWatchlist) => kind === 'all' || row.kind === kind
     ids.forEach((id, index) => {
-      const item = state.watchlist.find((row) => row.id === id && row.kind === kind)
+      const item = state.watchlist.find((row) => row.id === id && matches(row))
       if (item) item.sort_order = index
     })
     saveState(state)
     return {
       items: state.watchlist
-        .filter((row) => row.kind === kind)
+        .filter(matches)
         .sort((a, b) => a.sort_order - b.sort_order)
         .map((row) => {
           const instrument = findInstrument(state, row.instrument_id)
@@ -887,6 +1736,402 @@ export async function mobileApiRequest<T>(
     const points = await seriesFor(state, instrument, days)
     saveState(state)
     return { points } as T
+  }
+
+  if (url.pathname === '/portfolios' && method === 'GET') {
+    const cache = newMarketCache()
+    const rows = [...state.portfolios].sort(
+      (a, b) => b.sort_order - a.sort_order || b.id - a.id
+    )
+    return {
+      items: await Promise.all(
+        rows.map((portfolio) => portfolioSummary(state, portfolio, cache, true))
+      ),
+    } as T
+  }
+
+  if (url.pathname === '/portfolios' && method === 'POST') {
+    const name = String(body.name ?? '').trim()
+    if (!name) throw new Error('name_required')
+    const instrumentIds = Array.isArray(body.instrument_ids)
+      ? body.instrument_ids.map((item) => Number(item))
+      : []
+    let scope = String(body.scope ?? '') as PortfolioScope
+    if (instrumentIds.length) {
+      const instruments = instrumentIds
+        .map((id) => findInstrument(state, id))
+        .filter((item): item is StoredInstrument => Boolean(item))
+      if (instruments.length !== new Set(instrumentIds).size) {
+        throw new Error('instrument_not_found')
+      }
+      scope = singlePortfolioScope(instruments)
+    }
+    if (scope && !PORTFOLIO_CURRENCY[scope]) throw new Error('unsupported_scope')
+    const now = new Date().toISOString()
+    const sortOrder =
+      state.portfolios.reduce((max, item) => Math.max(max, item.sort_order), -1) + 1
+    const portfolio: StoredPortfolio = {
+      id: nextId(state, 'portfolios'),
+      name: name.slice(0, 120),
+      description: String(body.description ?? '').slice(0, 50),
+      scope,
+      currency: PORTFOLIO_CURRENCY[scope] ?? 'CNY',
+      capital:
+        body.capital === null || body.capital === undefined
+          ? null
+          : Number(body.capital),
+      report_subscribed: false,
+      report_push_enabled: false,
+      report_push_channel_ids: [],
+      report_push_frequency_days: 1,
+      report_last_pushed_on: null,
+      sort_order: sortOrder,
+      created_at: now,
+      updated_at: now,
+    }
+    state.portfolios.push(portfolio)
+    saveState(state)
+    return (await portfolioDetailData(state, portfolio, newMarketCache())) as T
+  }
+
+  if (url.pathname === '/portfolios/order' && method === 'PUT') {
+    const ids = Array.isArray(body.item_ids)
+      ? body.item_ids.map((item) => Number(item))
+      : []
+    const byId = new Map(state.portfolios.map((item) => [item.id, item]))
+    if (new Set(ids).size !== ids.length) throw new Error('duplicate_portfolio')
+    if (ids.some((id) => !byId.has(id))) throw new Error('portfolio_not_found')
+    const ordered = [
+      ...ids.map((id) => byId.get(id) as StoredPortfolio),
+      ...state.portfolios.filter((item) => !ids.includes(item.id)),
+    ]
+    const total = ordered.length
+    ordered.forEach((item, index) => {
+      item.sort_order = total - index
+    })
+    saveState(state)
+    const cache = newMarketCache()
+    return {
+      items: await Promise.all(
+        ordered.map((item) => portfolioSummary(state, item, cache, true))
+      ),
+    } as T
+  }
+
+  if (url.pathname === '/overview/aggregate') {
+    const cache = newMarketCache()
+    const items = await Promise.all(
+      state.portfolios.map((item) => portfolioSummary(state, item, cache, false))
+    )
+    const marketValue = items.reduce((sum, item) => sum + item.market_value, 0)
+    const dayChange = items.reduce((sum, item) => sum + item.day_change, 0)
+    const totalPnl = items.reduce((sum, item) => sum + item.total_pnl, 0)
+    const invested = items.reduce((sum, item) => sum + item.invested, 0)
+    const cash = items.reduce((sum, item) => sum + item.cash, 0)
+    const totalValue = marketValue + cash
+    const base = marketValue - dayChange
+    return {
+      total_value: round(totalValue, 2),
+      market_value: round(marketValue, 2),
+      day_pnl: round(dayChange, 2),
+      day_pnl_pct: base > 0 ? round((dayChange / base) * 100, 4) : null,
+      total_pnl: round(totalPnl, 2),
+      total_pnl_pct:
+        invested > 0 ? round((totalPnl / invested) * 100, 4) : null,
+      invested: round(invested, 2),
+      cash: round(cash, 2),
+      position_ratio: totalValue > 0 ? round(marketValue / totalValue, 4) : null,
+      currency: 'CNY',
+    } satisfies OverviewAggregate as T
+  }
+
+  if (url.pathname === '/overview/ranking') {
+    const sort = url.searchParams.get('sort') === 'day' ? 'day' : 'return'
+    const cache = newMarketCache()
+    const items = await Promise.all(
+      state.portfolios.map((item) => portfolioSummary(state, item, cache, true))
+    )
+    const key = sort === 'day' ? 'day_change_pct' : 'total_pnl_pct'
+    items.sort((a, b) => (b[key] ?? -Infinity) - (a[key] ?? -Infinity))
+    const ranked: RankingItem[] = items.map((item) => ({
+      id: item.id,
+      name: item.name,
+      scope: item.scope,
+      total_pnl_pct: item.total_pnl_pct,
+      day_change_pct: item.day_change_pct,
+      streak: item.streak,
+      created_at: item.created_at,
+    }))
+    return { items: ranked } as T
+  }
+
+  if (url.pathname === '/overview/insight') {
+    const candidates = state.portfolio_reports
+      .filter(
+        (row) =>
+          row.status === 'success' &&
+          state.portfolios.some(
+            (portfolio) =>
+              portfolio.id === row.portfolio_id && portfolio.report_subscribed
+          )
+      )
+      .sort((a, b) => {
+        const byDate = b.trade_date.localeCompare(a.trade_date)
+        return byDate !== 0 ? byDate : b.id - a.id
+      })
+    const row = candidates[0]
+    if (!row) return null as T
+    const portfolio = state.portfolios.find((item) => item.id === row.portfolio_id)
+    return {
+      portfolio_id: row.portfolio_id,
+      portfolio_name: portfolio?.name ?? '',
+      trade_date: row.trade_date,
+      generated_at: row.generated_at,
+      content_markdown: row.content_markdown,
+      model_label: row.model_label,
+    } satisfies OverviewInsight as T
+  }
+
+  if (url.pathname === '/watchlist/movers') {
+    const limit = Math.min(
+      20,
+      Math.max(1, Number(url.searchParams.get('limit') || 4))
+    )
+    const seen = new Set<number>()
+    const instruments: StoredInstrument[] = []
+    for (const item of [...state.watchlist].sort(
+      (a, b) => a.sort_order - b.sort_order || a.id - b.id
+    )) {
+      if (seen.has(item.instrument_id)) continue
+      seen.add(item.instrument_id)
+      const instrument = findInstrument(state, item.instrument_id)
+      if (instrument) instruments.push(instrument)
+    }
+    const quotes = await quotesFor(state, instruments)
+    const rows: WatchlistMover[] = []
+    for (const instrument of instruments) {
+      const quote = quotes[instrumentKey(instrument)]
+      if (!quote || quote.change_pct === null) continue
+      rows.push({
+        instrument_id: instrument.id,
+        symbol: instrument.symbol,
+        name: instrument.name,
+        market: instrument.market,
+        asset_type: instrument.asset_type,
+        current_price: quote.current_price,
+        change_pct: quote.change_pct,
+        quote,
+      })
+    }
+    rows.sort(
+      (a, b) => Math.abs(b.change_pct ?? 0) - Math.abs(a.change_pct ?? 0)
+    )
+    saveState(state)
+    return { items: rows.slice(0, limit) } as T
+  }
+
+  if (url.pathname === '/inbox' && method === 'GET') {
+    const unreadOnly = url.searchParams.get('unread') === '1'
+    const limit = Math.min(
+      200,
+      Math.max(1, Number(url.searchParams.get('limit') || 50))
+    )
+    const rows = [...state.inbox]
+      .filter((item) => !unreadOnly || !item.read_at)
+      .sort((a, b) => {
+        const byTime = b.created_at.localeCompare(a.created_at)
+        return byTime !== 0 ? byTime : b.id - a.id
+      })
+      .slice(0, limit)
+    return {
+      items: rows as InboxMessage[],
+      unread_count: state.inbox.filter((item) => !item.read_at).length,
+    } as T
+  }
+
+  if (url.pathname === '/inbox/read-all' && method === 'POST') {
+    const moment = new Date().toISOString()
+    let updated = 0
+    for (const item of state.inbox) {
+      if (item.read_at) continue
+      item.read_at = moment
+      updated += 1
+    }
+    saveState(state)
+    return { ok: true, updated } as T
+  }
+
+  if (segments[0] === 'inbox' && segments[1] && segments[2] === 'read' && method === 'POST') {
+    const row = state.inbox.find((item) => item.id === Number(segments[1]))
+    if (!row) throw new Error('message_not_found')
+    if (!row.read_at) {
+      row.read_at = new Date().toISOString()
+      saveState(state)
+    }
+    return { ok: true } as T
+  }
+
+  if (segments[0] === 'portfolios' && segments[1]) {
+    const portfolioId = Number(segments[1])
+    const portfolio = state.portfolios.find((item) => item.id === portfolioId)
+    if (!portfolio) throw new Error('portfolio_not_found')
+
+    if (segments[2] === 'subscription' && method === 'PUT') {
+      if (!portfolio.report_subscribed) throw new Error('not_subscribed')
+      const frequency = Number(body.frequency_days ?? 1)
+      if (![1, 2, 7, 30].includes(frequency)) {
+        throw new Error('unsupported_frequency')
+      }
+      const ids = Array.isArray(body.channel_ids)
+        ? [...new Set(body.channel_ids.map((item) => Number(item)))]
+        : []
+      if (ids.length) {
+        const channels = state.channels.filter((item) => ids.includes(item.id))
+        if (channels.length !== ids.length) throw new Error('channel_unavailable')
+        if (body.push_enabled && channels.some((item) => !item.enabled)) {
+          throw new Error('channel_unavailable')
+        }
+      }
+      if (body.push_enabled && !ids.length) throw new Error('push_channel_required')
+      portfolio.report_push_enabled = Boolean(body.push_enabled)
+      portfolio.report_push_channel_ids = ids
+      portfolio.report_push_frequency_days = frequency
+      portfolio.updated_at = new Date().toISOString()
+      saveState(state)
+      return (await portfolioSummary(state, portfolio, newMarketCache())) as T
+    }
+
+    if (segments[2] === 'series' && method === 'GET') {
+      const days = Math.min(
+        3650,
+        Math.max(7, Number(url.searchParams.get('days') || 365))
+      )
+      const points = await portfolioSeriesPoints(
+        state,
+        portfolio,
+        days,
+        newMarketCache()
+      )
+      saveState(state)
+      return {
+        portfolio_id: portfolio.id,
+        points: points.map((point) => ({
+          date: point.date,
+          value: round(point.value, 4),
+          daily_return: round(point.daily_return, 6),
+        })),
+      } as T
+    }
+
+    if (segments[2] === 'report' && segments[3] === 'latest' && method === 'GET') {
+      const rows = state.portfolio_reports
+        .filter((row) => row.portfolio_id === portfolio.id && row.status === 'success')
+        .sort((a, b) => {
+          const byDate = b.trade_date.localeCompare(a.trade_date)
+          return byDate !== 0 ? byDate : b.id - a.id
+        })
+      return (rows[0] ? portfolioReportView(rows[0]) : null) as T
+    }
+
+    if (segments[2] === 'report' && segments[3] === 'run' && method === 'POST') {
+      const tradeDate =
+        body.trade_date != null
+          ? String(body.trade_date)
+          : new Intl.DateTimeFormat('en-CA', {
+              timeZone: 'Asia/Shanghai',
+            }).format(new Date())
+      return (await generatePortfolioReportInternal(
+        state,
+        portfolio,
+        tradeDate,
+        state.settings.language,
+        { force: true, persist: true }
+      )) as T
+    }
+
+    if (segments[2] === 'report' && segments[3] && method === 'GET') {
+      const row = state.portfolio_reports.find(
+        (item) =>
+          item.portfolio_id === portfolio.id &&
+          item.trade_date === segments[3] &&
+          item.status === 'success'
+      )
+      if (!row) throw new Error('report_not_found')
+      return portfolioReportView(row) as T
+    }
+
+    if (segments[2] === 'trades' && method === 'GET') {
+      const items = [...portfolioRows(state, portfolio.id)]
+        .sort((a, b) => {
+          const byDate = b.trade_date.localeCompare(a.trade_date)
+          return byDate !== 0 ? byDate : b.id - a.id
+        })
+        .map((row) => portfolioTradeView(state, row))
+      return { items } as T
+    }
+
+    if (segments[2] === 'trades' && method === 'POST') {
+      return (await addPortfolioTrade(state, portfolio, body)) as T
+    }
+
+    if (segments[2] === 'trades' && segments[3] && method === 'DELETE') {
+      const index = state.portfolio_trades.findIndex(
+        (row) =>
+          row.portfolio_id === portfolio.id && row.id === Number(segments[3])
+      )
+      if (index < 0) throw new Error('trade_not_found')
+      const [removed] = state.portfolio_trades.splice(index, 1)
+      try {
+        positionsFromTrades(
+          portfolioRows(state, portfolio.id).map(tradeLike)
+        )
+      } catch {
+        state.portfolio_trades.splice(index, 0, removed)
+        throw new Error('invalid_ledger')
+      }
+      saveState(state)
+      return { ok: true } as T
+    }
+
+    if (!segments[2] && method === 'GET') {
+      return (await portfolioDetailData(state, portfolio, newMarketCache())) as T
+    }
+
+    if (!segments[2] && method === 'PUT') {
+      if (body.name !== undefined) portfolio.name = String(body.name).slice(0, 120)
+      if (body.description !== undefined) {
+        portfolio.description = String(body.description).slice(0, 50)
+      }
+      if (Object.prototype.hasOwnProperty.call(body, 'capital')) {
+        portfolio.capital =
+          body.capital === null ? null : Number(body.capital)
+      }
+      if (typeof body.report_subscribed === 'boolean') {
+        portfolio.report_subscribed = body.report_subscribed
+      }
+      portfolio.updated_at = new Date().toISOString()
+      saveState(state)
+      return (await portfolioDetailData(state, portfolio, newMarketCache())) as T
+    }
+
+    if (!segments[2] && method === 'DELETE') {
+      state.portfolios = state.portfolios.filter((item) => item.id !== portfolio.id)
+      state.portfolio_trades = state.portfolio_trades.filter(
+        (row) => row.portfolio_id !== portfolio.id
+      )
+      state.portfolio_reports = state.portfolio_reports.filter(
+        (row) => row.portfolio_id !== portfolio.id
+      )
+      state.inbox = state.inbox.filter(
+        (item) => !(item.ref_kind === 'portfolio' && item.ref_id === portfolio.id)
+      )
+      saveState(state)
+      return { ok: true } as T
+    }
+  }
+
+  if (url.pathname === '/version') {
+    return { version: '1.0.0', build_date: '' } as T
   }
 
   if (url.pathname === '/groups' && method === 'GET') {
@@ -1348,11 +2593,20 @@ export async function mobileApiRequest<T>(
 }
 
 export async function mobileChatStream(
-  body: { message: string; session_id?: string; instrument_id?: number },
+  body: {
+    message: string
+    session_id?: string
+    instrument_id?: number
+    portfolio_id?: number
+  },
   onEvent: (event: AISseEvent) => void,
   signal?: AbortSignal
 ) {
   const state = readState()
+  const portfolio = body.portfolio_id
+    ? state.portfolios.find((item) => item.id === Number(body.portfolio_id))
+    : undefined
+  if (body.portfolio_id && !portfolio) throw new Error('portfolio_not_found')
   const now = new Date().toISOString()
   let session = body.session_id
     ? state.sessions.find((item) => item.id === body.session_id)
@@ -1361,18 +2615,24 @@ export async function mobileChatStream(
     session = {
       id: crypto.randomUUID(),
       title: body.message.slice(0, 48),
-      active_instrument_id: body.instrument_id ?? null,
+      active_instrument_id: null,
       created_at: now,
       updated_at: now,
       messages: [],
     }
     state.sessions.unshift(session)
   }
-  const instrument = body.instrument_id
-    ? findInstrument(state, body.instrument_id)
-    : session.active_instrument_id
-      ? findInstrument(state, session.active_instrument_id)
-      : undefined
+  const instrument = portfolio
+    ? undefined
+    : body.instrument_id
+      ? findInstrument(state, body.instrument_id)
+      : session.active_instrument_id
+        ? findInstrument(state, session.active_instrument_id)
+        : undefined
+  session.active_instrument_id = instrument ? instrument.id : null
+  const portfolioContext = portfolio
+    ? await portfolioDetailData(state, portfolio, newMarketCache())
+    : null
   const userMessage: AIChatMessage = {
     id: `local-${Date.now()}`,
     role: 'user',
@@ -1404,6 +2664,29 @@ export async function mobileChatStream(
             {
               role: 'system',
               content: `Current instrument: ${instrument.name} (${instrument.symbol}, ${instrument.market}).`,
+            },
+          ]
+        : []),
+      ...(portfolioContext
+        ? [
+            {
+              role: 'system',
+              content: `Current portfolio context: ${JSON.stringify({
+                id: portfolioContext.id,
+                name: portfolioContext.name,
+                scope: portfolioContext.scope,
+                currency: portfolioContext.currency,
+                market_value: portfolioContext.market_value,
+                day_change: portfolioContext.day_change,
+                day_change_pct: portfolioContext.day_change_pct,
+                total_pnl: portfolioContext.total_pnl,
+                total_pnl_pct: portfolioContext.total_pnl_pct,
+                position_ratio: portfolioContext.position_ratio,
+                cash: portfolioContext.cash,
+                streak: portfolioContext.streak,
+                positions: portfolioContext.positions,
+                trades_recent: portfolioContext.trades.slice(0, 10),
+              })}`,
             },
           ]
         : []),

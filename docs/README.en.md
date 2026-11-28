@@ -166,7 +166,7 @@ See [architecture.md](architecture.md) and [design-language.md](design-language.
 
 ## Mobile
 
-The mobile app is being rebuilt against the new web design; notes and screenshots will follow.
+The Android app uses a dedicated mobile React UI in `frontend/mobile`, hosted by a Kotlin `WebView`. Portfolios, trades, overview, daily reports, inbox and alerts run fully offline on the device; mobile data is not synchronized with PC Web. Build with `make android-debug` or `make android-release`.
 
 ## Data and privacy
 

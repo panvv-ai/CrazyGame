@@ -2,14 +2,19 @@
 
 ## Runtime architecture
 
-- Android uses a Kotlin `WebView` to host the same React source used by PC Web.
-- The frontend talks to `window.CrazyGameNative`, a local JavaScript bridge.
+- Android uses a Kotlin `WebView` to host the dedicated mobile React UI in
+  `frontend/mobile`, built with `pnpm build:android`; the PC Web UI is unchanged.
+- The mobile frontend talks to `window.CrazyGameNative`, a local JavaScript bridge.
 - Business state is stored in an encrypted SQLite value protected by an
-  Android Keystore AES-GCM key.
+  Android Keystore AES-GCM key. The mobile data layer covers watchlist,
+  portfolios, trades, overview, alert rules, inbox and portfolio reports; it is
+  independent from the PC database.
 - Market, news, AI, Feishu, and Aliyun SMS requests go directly from the device
   to their configured public providers. There is no CrazyGame cloud service.
-- WorkManager checks local alerts approximately every 15 minutes and checks the
-  daily review schedule. The in-app UI polls visible data about every 30 seconds.
+- WorkManager checks local alerts approximately every 15 minutes, writes alert
+  hits to the local inbox, and reminds subscribed portfolios about daily reports
+  at 16:30. Portfolio reports are generated on app open when missing, and the
+  in-app UI polls visible data about every 60 seconds.
 - Local notification delivery is enabled by default. Feishu and Aliyun SMS remain
   available as remote channels.
 
