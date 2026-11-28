@@ -346,12 +346,65 @@ describe('PortfoliosPage', () => {
       target: { value: '1000' },
     })
     fireEvent.click(screen.getByTestId('stage-next'))
-    fireEvent.click(screen.getByText(i18n.t('common.cancel')))
+    fireEvent.click(screen.getByLabelText(i18n.t('common.close')))
 
     await waitFor(() => {
       expect(screen.getByText(i18n.t('portfolios.pendingCloseTitle'))).toBeTruthy()
     })
     expect(screen.getByTestId('trade-dialog')).toBeTruthy()
+  })
+
+  it('discards staged trades without a prompt when cancelled', async () => {
+    mockAll()
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('open-trade'))
+    fireEvent.change(await screen.findByTestId('trade-amount'), {
+      target: { value: '1000' },
+    })
+    fireEvent.click(screen.getByTestId('stage-next'))
+    fireEvent.click(screen.getByTestId('trade-cancel'))
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('trade-dialog')).toBeNull()
+    })
+    expect(screen.queryByText(i18n.t('portfolios.pendingCloseTitle'))).toBeNull()
+    expect(api.addTrade).not.toHaveBeenCalled()
+  })
+
+  it('resets the form instead of erroring when staging an untouched row', async () => {
+    mockAll()
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('open-trade'))
+    fireEvent.click(await screen.findByTestId('stage-next'))
+
+    expect(screen.queryByTestId('staged-trades')).toBeNull()
+    expect(screen.getByTestId('trade-dialog')).toBeTruthy()
+    expect(screen.getByTestId('trade-instrument-search')).toBeTruthy()
+    expect((screen.getByTestId('trade-amount') as HTMLInputElement).value).toBe('')
+    expect(screen.getByTestId('trade-instrument').textContent).toContain('--')
+  })
+
+  it('clears the instrument after staging so the next one can be picked', async () => {
+    mockAll()
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('open-trade'))
+    fireEvent.change(await screen.findByTestId('trade-amount'), {
+      target: { value: '1000' },
+    })
+    fireEvent.click(screen.getByTestId('stage-next'))
+    fireEvent.click(
+      screen
+        .getAllByTestId('trade-instrument-option')
+        .find((option) => option.textContent?.includes('CATL')) as Element
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('trade-instrument').textContent).toContain('CATL')
+    })
+    expect(screen.getByTestId('staged-trades').textContent).toContain('Moutai')
   })
 
   it('submits staged and current entries on confirm', async () => {
@@ -363,6 +416,11 @@ describe('PortfoliosPage', () => {
       target: { value: '1000' },
     })
     fireEvent.click(screen.getByTestId('stage-next'))
+    fireEvent.click(
+      screen
+        .getAllByTestId('trade-instrument-option')
+        .find((option) => option.textContent?.includes('CATL')) as Element
+    )
     fireEvent.change(await screen.findByTestId('trade-amount'), {
       target: { value: '500' },
     })

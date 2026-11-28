@@ -113,6 +113,7 @@ export function PortfoliosPage() {
   const [tradePrice, setTradePrice] = useState<number | null>(null)
   const [staged, setStaged] = useState<StagedTrade[]>([])
   const [submitting, setSubmitting] = useState(false)
+  const [tradeError, setTradeError] = useState('')
   const [closeGuard, setCloseGuard] = useState(false)
   const [newOpen, setNewOpen] = useState(false)
   const [newName, setNewName] = useState('')
@@ -397,6 +398,7 @@ export function PortfoliosPage() {
     if (first) loadPrice(first)
     resetTradeForm()
     setStaged([])
+    setTradeError('')
     setPickerOpen(false)
     setPickerQuery('')
     setRemoteResults([])
@@ -423,21 +425,38 @@ export function PortfoliosPage() {
     }
   }
 
-  function stageCurrent() {
+  // Stages the current row when it has a real edit, always resets the form and
+  // reopens the picker so consecutive instruments can be entered in one pass.
+  function stageNextTrade() {
     const draft = currentDraft()
-    if (!draft) {
-      setError(t('portfolios.stageEmpty'))
-      return
+    if (draft) {
+      setStaged((current) => [
+        ...current,
+        { ...draft, key: `${Date.now()}-${current.length}` },
+      ])
     }
-    setStaged((current) => [
-      ...current,
-      { ...draft, key: `${Date.now()}-${current.length}` },
-    ])
-    setError('')
+    setTradeError('')
+    setTradeSide('buy')
+    setTradeMode('amount')
     setTradeAmount('')
     setTradeShares('')
-    setPickerOpen(true)
+    setSelected(null)
+    setTradePrice(null)
     setPickerQuery('')
+    setRemoteResults([])
+    setPickerOpen(true)
+  }
+
+  function discardTrade() {
+    setTradeOpen(false)
+    setStaged([])
+    setTradeError('')
+    resetTradeForm()
+    setSelected(null)
+    setTradePrice(null)
+    setPickerOpen(false)
+    setPickerQuery('')
+    setRemoteResults([])
   }
 
   function requestCloseTrade() {
@@ -446,7 +465,7 @@ export function PortfoliosPage() {
       setCloseGuard(true)
       return
     }
-    setTradeOpen(false)
+    discardTrade()
   }
 
   async function submitAll() {
@@ -454,11 +473,9 @@ export function PortfoliosPage() {
     const drafts = [...staged]
     const current = currentDraft()
     if (current) drafts.push({ ...current, key: 'current' })
-    if (!drafts.length) {
-      setError(t('portfolios.stageEmpty'))
-      return
-    }
+    if (!drafts.length) return
     setSubmitting(true)
+    setTradeError('')
     let submitted = 0
     try {
       for (const draft of drafts) {
@@ -481,13 +498,15 @@ export function PortfoliosPage() {
         })
         submitted += 1
       }
-      setStaged([])
-      setTradeOpen(false)
-      resetTradeForm()
+      discardTrade()
       await refreshDetail()
     } catch (reason) {
-      setStaged(drafts.slice(submitted).map((draft, index) => ({ ...draft, key: `left-${index}` })))
-      setError(reason instanceof Error ? reason.message : t('common.unknownError'))
+      setStaged(
+        drafts
+          .slice(submitted)
+          .map((draft, index) => ({ ...draft, key: `left-${index}` }))
+      )
+      setTradeError(reason instanceof Error ? reason.message : t('common.unknownError'))
       await refreshDetail()
     } finally {
       setSubmitting(false)
@@ -1053,6 +1072,11 @@ export function PortfoliosPage() {
             </header>
 
             <div className="pf-dialog-body">
+              {tradeError ? (
+                <p className="form-error" data-testid="trade-error">
+                  {tradeError}
+                </p>
+              ) : null}
               <div className="pf-dialog-field">
                 <span className="pf-dialog-label">{t('portfolios.colName')}</span>
                 <div className="trade-picker">
@@ -1282,8 +1306,7 @@ export function PortfoliosPage() {
                     className="link-button"
                     data-testid="fill-capital"
                     onClick={() => {
-                      setTradeOpen(false)
-                      setStaged([])
+                      discardTrade()
                       openEdit()
                     }}
                   >
@@ -1385,7 +1408,7 @@ export function PortfoliosPage() {
                 type="button"
                 className="link-button stage-next"
                 data-testid="stage-next"
-                onClick={stageCurrent}
+                onClick={stageNextTrade}
               >
                 <ChevronDown size={14} />
                 {t('portfolios.stageNext')}
@@ -1394,7 +1417,8 @@ export function PortfoliosPage() {
                 <button
                   type="button"
                   className="button button-secondary"
-                  onClick={requestCloseTrade}
+                  data-testid="trade-cancel"
+                  onClick={discardTrade}
                 >
                   {t('common.cancel')}
                 </button>
@@ -1402,7 +1426,7 @@ export function PortfoliosPage() {
                   type="button"
                   className="button button-primary"
                   data-testid="trade-submit"
-                  disabled={submitting}
+                  disabled={submitting || (!staged.length && !currentDraft())}
                   onClick={() => void submitAll()}
                 >
                   {t('portfolios.submitTrade')}
@@ -1438,8 +1462,7 @@ export function PortfoliosPage() {
                 data-testid="close-anyway"
                 onClick={() => {
                   setCloseGuard(false)
-                  setStaged([])
-                  setTradeOpen(false)
+                  discardTrade()
                 }}
               >
                 {t('portfolios.closeAnyway')}

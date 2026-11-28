@@ -1624,12 +1624,14 @@ strong {
   padding: 20px;
   background: rgba(1, 4, 12, 0.72);
   backdrop-filter: blur(13px);
+  overscroll-behavior: contain;
 }
 
 .modal {
   width: min(760px, 100%);
   max-height: min(85vh, 860px);
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 27px;
   border-color: var(--line-strong);
   background: rgba(15, 22, 41, 0.92);
@@ -3551,6 +3553,7 @@ strong {
   width: min(31rem, calc(100vw - 2rem));
   max-height: calc(100svh - 3rem);
   overflow: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   border: 1px solid var(--color-rule-strong);
@@ -3705,6 +3708,7 @@ strong {
   gap: 0.1rem;
   max-height: 15rem;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0.28rem;
   border: 1px solid var(--color-rule-strong);
   border-radius: var(--radius-md);
@@ -4013,6 +4017,10 @@ strong {
   border-bottom: 1px solid var(--color-rule);
   background: oklch(22% 0.04 258 / 0.98);
   color: var(--color-faint);
+  transition: color 160ms var(--ease-out);
+}
+.picker-search:focus-within {
+  color: var(--color-cyan);
 }
 .picker-search input {
   flex: 1;
@@ -4022,6 +4030,9 @@ strong {
   background: none;
   color: var(--color-ink);
   font-size: 0.8rem;
+}
+.picker-search input:focus-visible {
+  outline: none;
 }
 .picker-scroll {
   min-height: 0;
@@ -4053,13 +4064,39 @@ strong {
 }
 
 .trade-amount.is-inline {
-  padding: 0.45rem 0.5rem 0.45rem 0.9rem;
+  padding: 0.4rem 0.45rem 0.4rem 0.9rem;
 }
 .trade-amount.is-inline input {
   font-size: 1.05rem;
 }
 .trade-amount .segmented {
   flex: none;
+  align-self: stretch;
+  align-items: center;
+  width: auto;
+  gap: 0.1rem;
+  margin: 0;
+  padding: 0 0 0 0.5rem;
+  border: 0;
+  border-left: 1px dashed oklch(78% 0.03 258 / 0.42);
+  border-radius: 0;
+  background: none;
+  backdrop-filter: none;
+}
+.trade-amount .segmented button {
+  min-height: 1.7rem;
+  padding-inline: 0.45rem;
+  border-radius: 0.45rem;
+  font-size: 0.72rem;
+  font-weight: 560;
+}
+.trade-amount .segmented button.is-on {
+  color: oklch(85% 0.11 262);
+  background: oklch(54% 0.13 262 / 0.2);
+  box-shadow: none;
+}
+.trade-amount .segmented button.is-on:hover {
+  color: oklch(89% 0.1 262);
 }
 
 .trade-capital {
