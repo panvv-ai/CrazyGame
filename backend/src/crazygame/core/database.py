@@ -7,6 +7,7 @@ from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from src.crazygame.core.config import AppConfig
 from src.crazygame.core.migrations import (
+    mark_existing_report_notifications,
     migrate_legacy_portfolios,
     migrate_portfolio_subscriptions,
     normalize_watchlist_order,
@@ -152,4 +153,5 @@ def ensure_schema(engine) -> None:
         migrate_legacy_portfolios(connection)
         normalize_watchlist_order(connection)
         migrate_portfolio_subscriptions(connection)
+        mark_existing_report_notifications(connection)
 

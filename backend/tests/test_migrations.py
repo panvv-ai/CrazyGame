@@ -384,3 +384,46 @@ def test_portfolio_subscription_migration_honors_disabled_global_push(tmp_path: 
             {"id": portfolio_id},
         ).first()
     assert row == (1, 0, "[3]")
+
+
+def test_existing_report_inbox_marks_notified_at(tmp_path: Path):
+    from src.crazygame.core.migrations import mark_existing_report_notifications
+    from src.crazygame.domain.models import InboxMessage, Portfolio, PortfolioReport
+
+    client = make_client(tmp_path)
+    with client.app.state.session_factory() as db:
+        portfolio = Portfolio(name="旧组合", scope="cn", currency="CNY")
+        db.add(portfolio)
+        db.flush()
+        report = PortfolioReport(
+            portfolio_id=portfolio.id,
+            trade_date="2026-11-27",
+            status="success",
+        )
+        db.add(report)
+        db.add(
+            InboxMessage(
+                kind="report",
+                title=f"{portfolio.name} · 2026-11-27 日报",
+                ref_kind="portfolio",
+                ref_id=portfolio.id,
+            )
+        )
+        db.commit()
+        report_id = report.id
+
+    engine = client.app.state.session_factory.kw["bind"]
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "DELETE FROM app_settings "
+                "WHERE key = 'portfolio_report_notified_v1'"
+            )
+        )
+        mark_existing_report_notifications(connection)
+    with engine.begin() as connection:
+        notified = connection.execute(
+            text("SELECT notified_at FROM portfolio_reports WHERE id = :id"),
+            {"id": report_id},
+        ).scalar()
+    assert notified is not None

@@ -258,3 +258,45 @@ def migrate_legacy_portfolios(connection) -> None:
                 sort_order=order,
             )
             order += 1
+
+
+def mark_existing_report_notifications(connection) -> None:
+    """把旧版已写入消息中心的日报标记为已通知，避免升级后重复提醒。"""
+    if not (
+        _has_table(connection, "portfolio_reports")
+        and _has_table(connection, "inbox_messages")
+        and _has_table(connection, "app_settings")
+    ):
+        return
+    marker = connection.execute(
+        text(
+            "SELECT value FROM app_settings "
+            "WHERE key = 'portfolio_report_notified_v1'"
+        )
+    ).first()
+    if marker is not None:
+        return
+    match = """
+        inbox_messages.kind = 'report'
+        AND inbox_messages.ref_kind = 'portfolio'
+        AND inbox_messages.ref_id = portfolio_reports.portfolio_id
+        AND inbox_messages.title LIKE '%' || portfolio_reports.trade_date || '%'
+    """
+    connection.execute(
+        text(
+            "UPDATE portfolio_reports "
+            "SET notified_at = ("
+            "  SELECT MIN(inbox_messages.created_at) "
+            "  FROM inbox_messages "
+            f"  WHERE {match}"
+            ") "
+            f"WHERE EXISTS (SELECT 1 FROM inbox_messages WHERE {match})"
+        )
+    )
+    connection.execute(
+        text(
+            "INSERT INTO app_settings (key, value, updated_at) "
+            "VALUES ('portfolio_report_notified_v1', 'true', :updated_at)"
+        ),
+        {"updated_at": _now()},
+    )
