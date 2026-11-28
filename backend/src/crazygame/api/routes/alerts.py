@@ -14,6 +14,7 @@ from src.crazygame.domain.models import (
     AlertRule,
     Instrument,
     NotificationDelivery,
+    NotifyChannel,
 )
 from src.crazygame.services.alert_service import AlertScanner, DeliveryWorker
 
@@ -62,8 +63,19 @@ class AlertPatch(BaseModel):
         return self
 
 
-def alert_dict(row: AlertRule, quote=None) -> dict:
-    return {
+def _validate_channel_ids(db, values: list[int]) -> list[int]:
+    channel_ids = sorted({int(item) for item in values})
+    if not channel_ids:
+        return []
+    rows = db.scalars(
+        select(NotifyChannel).where(NotifyChannel.id.in_(channel_ids))
+    ).all()
+    if len(rows) != len(channel_ids) or any(not row.enabled for row in rows):
+        raise HTTPException(422, detail={"code": "channel_unavailable"})
+    return channel_ids
+
+
+def alert_dict(row: AlertRule, quote=None) -> dict:    return {
         **instrument_dict(row.instrument),
         "id": row.id,
         "instrument_id": row.instrument_id,
@@ -141,13 +153,14 @@ def list_alert_hits(db=Depends(get_session)):
 def create_alert(payload: AlertPayload, request: Request, db=Depends(get_session)):
     if db.get(Instrument, payload.instrument_id) is None:
         raise HTTPException(404, "instrument not found")
+    channel_ids = _validate_channel_ids(db, payload.channel_ids)
     row = AlertRule(
         instrument_id=payload.instrument_id,
         name=payload.name,
         metric=payload.metric,
         direction=payload.direction,
         threshold=payload.threshold,
-        channel_ids=json.dumps(payload.channel_ids),
+        channel_ids=json.dumps(channel_ids),
         enabled=payload.enabled,
         once_per_day=payload.once_per_day,
         market_hours_only=payload.market_hours_only,
@@ -188,7 +201,9 @@ def update_alert(rule_id: int, payload: AlertPatch, db=Depends(get_session)):
         raise HTTPException(404, "alert not found")
     updates = payload.model_dump(exclude_none=True)
     if "channel_ids" in updates:
-        updates["channel_ids"] = json.dumps(updates["channel_ids"])
+        updates["channel_ids"] = json.dumps(
+            _validate_channel_ids(db, updates["channel_ids"])
+        )
     for field, value in updates.items():
         setattr(row, field, value)
     db.commit()

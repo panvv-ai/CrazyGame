@@ -95,10 +95,28 @@ def test_list_alerts_includes_instrument_name_and_quote(tmp_path: Path):
         client.__exit__(None, None, None)
 
 
+def seed_channels(client: TestClient, count: int = 2) -> list[int]:
+    ids = []
+    for index in range(count):
+        response = client.post(
+            "/api/channels",
+            json={
+                "name": f"飞书 {index + 1}",
+                "type": "feishu",
+                "config": {"webhook_url": "https://example.com/hook"},
+                "enabled": True,
+            },
+        )
+        assert response.status_code == 201, response.text
+        ids.append(response.json()["id"])
+    return ids
+
+
 def test_patch_alert_updates_rule_fields(tmp_path: Path):
     client = make_client(tmp_path)
     try:
         instrument_id, rule_id = seed_alert(client)
+        channel_ids = seed_channels(client)
 
         response = client.patch(
             f"/api/alerts/{rule_id}",
@@ -107,7 +125,7 @@ def test_patch_alert_updates_rule_fields(tmp_path: Path):
                 "metric": "change_pct",
                 "direction": "below",
                 "threshold": -2,
-                "channel_ids": [2, 3],
+                "channel_ids": channel_ids,
                 "once_per_day": False,
                 "market_hours_only": False,
                 "cooldown_minutes": 15,
@@ -121,7 +139,7 @@ def test_patch_alert_updates_rule_fields(tmp_path: Path):
         assert updated["metric"] == "change_pct"
         assert updated["direction"] == "below"
         assert updated["threshold"] == -2
-        assert updated["channel_ids"] == [2, 3]
+        assert updated["channel_ids"] == channel_ids
         assert updated["once_per_day"] is False
         assert updated["market_hours_only"] is False
         assert updated["cooldown_minutes"] == 15

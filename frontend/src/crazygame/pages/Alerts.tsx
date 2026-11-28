@@ -68,6 +68,10 @@ export function AlertsPage() {
   const [channels, setChannels] = useState<NotifyChannel[]>([])
   const [selectedChannels, setSelectedChannels] = useState<number[]>([])
 
+  const selectedUnavailable = channels.some(
+    (channel) => selectedChannels.includes(channel.id) && !channel.enabled
+  )
+
   useEffect(() => {
     let active = true
     Promise.all([
@@ -110,6 +114,7 @@ export function AlertsPage() {
 
   function openCreateAlert() {
     resetAlertForm()
+    void refreshChannels()
     setDialogOpen(true)
   }
 
@@ -124,7 +129,19 @@ export function AlertsPage() {
       rule.channel_ids.filter((id) => channels.some((channel) => channel.id === id))
     )
     setAlertError('')
+    void refreshChannels()
     setDialogOpen(true)
+  }
+
+  async function refreshChannels() {
+    try {
+      const payload = await api.channels()
+      setChannels(payload.items)
+      const known = new Set(payload.items.map((item) => item.id))
+      setSelectedChannels((current) => current.filter((id) => known.has(id)))
+    } catch {
+      // Keep the last known channel list.
+    }
   }
 
   function closeAlertDialog() {
@@ -148,6 +165,10 @@ export function AlertsPage() {
 
   async function createRule() {
     if (instrumentId === '' || !threshold) return
+    if (selectedUnavailable) {
+      setAlertError(t('subscription.channelUnavailable'))
+      return
+    }
     setAlertError('')
     try {
       const created = await api.createAlert({
@@ -172,6 +193,10 @@ export function AlertsPage() {
 
   async function updateRule() {
     if (!editingRule || !threshold) return
+    if (selectedUnavailable) {
+      setAlertError(t('subscription.channelUnavailable'))
+      return
+    }
     setAlertError('')
     try {
       const updated = await api.updateAlert(editingRule.id, {
@@ -709,6 +734,11 @@ export function AlertsPage() {
                   }
                 />
               </div>
+              {selectedUnavailable ? (
+                <p className="form-error">
+                  {t('subscription.channelUnavailable')}
+                </p>
+              ) : null}
               {!channels.length ? (
                 <p className="subscription-empty">
                   {t('alerts.noChannels')}{' '}

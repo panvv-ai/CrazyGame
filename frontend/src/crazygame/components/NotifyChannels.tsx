@@ -157,7 +157,13 @@ export function ChannelManager({
       await api.removeChannel(channel.id)
       await reload()
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t('common.unknownError'))
+      const message =
+        reason instanceof Error ? reason.message : t('common.unknownError')
+      setError(
+        message === 'channel_in_use'
+          ? t('settings.channelInUse')
+          : message
+      )
     } finally {
       setBusy(false)
     }

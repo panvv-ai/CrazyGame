@@ -105,6 +105,34 @@ def test_alert_hit_with_channel_writes_inbox_and_delivery(tmp_path: Path):
     assert deliveries[0].status == "delivered"
 
 
+def test_alert_rejects_a_disabled_channel(tmp_path: Path):
+    client = make_client(tmp_path)
+    cn_id, _ = seed_instruments(client)
+    response = client.post(
+        "/api/channels",
+        json={
+            "name": "飞书",
+            "type": "feishu",
+            "config": {"webhook_url": "https://example.com/hook"},
+            "enabled": False,
+        },
+    )
+    channel_id = response.json()["id"]
+
+    created = client.post(
+        "/api/alerts",
+        json={
+            "instrument_id": cn_id,
+            "metric": "price",
+            "direction": "above",
+            "threshold": 1500,
+            "channel_ids": [channel_id],
+        },
+    )
+    assert created.status_code == 422
+    assert created.json()["detail"]["code"] == "channel_unavailable"
+
+
 def test_channel_delete_is_blocked_while_an_alert_references_it(tmp_path: Path):
     client = make_client(tmp_path)
     cn_id, _ = seed_instruments(client)
