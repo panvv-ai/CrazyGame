@@ -29,7 +29,7 @@ def _display_timestamp(value: str) -> str:
 
 
 def render_alert_message(rule_name: str, quote: dict, language: str) -> dict[str, str]:
-    """根据界面语言生成提醒标题与正文，并保留行情时间与新鲜度说明。"""
+    """根据界面语言生成提醒标题与 Markdown 正文，并保留行情时间与新鲜度。"""
     english = language.startswith("en")
     name = quote.get("name") or quote.get("symbol") or ""
     symbol = quote.get("symbol") or ""
@@ -37,23 +37,37 @@ def render_alert_message(rule_name: str, quote: dict, language: str) -> dict[str
     change = quote.get("change_pct")
     as_of = _display_timestamp(str(quote.get("as_of") or ""))
     freshness = quote.get("freshness") or ""
+    rule = (rule_name or "").strip()
+    price_text = f"{price:.2f}" if price is not None else "--"
+    change_text = f"{change:+.2f}%" if change is not None else "--"
+
     if english:
-        title = f"Price alert · {name} ({symbol})"
-        lines = [
-            f"Rule: {rule_name}",
-            f"Current price: {price:.2f}" if price is not None else "Current price: --",
-            f"Change: {change:+.2f}%" if change is not None else "Change: --",
-            f"Data: {freshness} · {as_of}",
-        ]
+        title = f"Condition alert · {name} ({symbol})"
+        summary = f"{name} · {price_text} ({change_text})"
+        lines = []
+        if rule:
+            lines.append(f"**Rule**: {rule}")
+        lines.extend(
+            [
+                f"- Current price: {price_text}",
+                f"- Change: {change_text}",
+                f"- Data: {freshness} · {as_of}",
+            ]
+        )
     else:
-        title = f"价格提醒 · {name} ({symbol})"
-        lines = [
-            f"规则：{rule_name}",
-            f"现价：{price:.2f}" if price is not None else "现价：--",
-            f"涨跌幅：{change:+.2f}%" if change is not None else "涨跌幅：--",
-            f"数据：{freshness} · {as_of}",
-        ]
-    return {"title": title, "body": "\n".join(lines)}
+        title = f"标的条件提醒 · {name} ({symbol})"
+        summary = f"{name} · {price_text}（{change_text}）"
+        lines = []
+        if rule:
+            lines.append(f"**规则**：{rule}")
+        lines.extend(
+            [
+                f"- 现价：{price_text}",
+                f"- 涨跌幅：{change_text}",
+                f"- 数据：{freshness} · {as_of}",
+            ]
+        )
+    return {"title": title, "summary": summary, "body": "\n".join(lines)}
 
 
 def _inline(text: str) -> str:

@@ -11,6 +11,7 @@ from src.crazygame.domain.alerts import AlertCondition, condition_matches
 from src.crazygame.domain.models import (
     AlertHit,
     AlertRule,
+    InboxMessage,
     NotificationDelivery,
     NotifyChannel,
     utc_now,
@@ -131,6 +132,18 @@ class AlertScanner:
         )
         db.add(hit)
         db.flush()
+        language = self._language(db)
+        message = render_alert_message(rule.name or "", quote_dict, language)
+        db.add(
+            InboxMessage(
+                kind="alert",
+                title=message["title"],
+                summary=message["summary"],
+                body=message["body"],
+                ref_kind="alert",
+                ref_id=hit.id,
+            )
+        )
         channel_ids = json.loads(rule.channel_ids or "[]")
         channels = db.scalars(
             select(NotifyChannel).where(
@@ -138,13 +151,7 @@ class AlertScanner:
                 NotifyChannel.enabled.is_(True),
             )
         ).all()
-        language = self._language(db)
         for channel in channels:
-            message = render_alert_message(
-                rule.name or "Alert",
-                quote_dict,
-                language,
-            )
             db.add(
                 NotificationDelivery(
                     hit_id=hit.id,

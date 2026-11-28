@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from src.crazygame.api.dependencies import get_session
 from src.crazygame.core.secrets import mask_config
-from src.crazygame.domain.models import NotifyChannel
+from src.crazygame.domain.models import AlertRule, NotifyChannel, Portfolio
 
 router = APIRouter()
 SUPPORTED_TYPES = {"feishu", "aliyun_sms"}
@@ -110,9 +110,41 @@ def delete_channel(channel_id: int, db=Depends(get_session)):
     row = db.get(NotifyChannel, channel_id)
     if row is None:
         raise HTTPException(404, "channel not found")
+    references = _channel_references(db, channel_id)
+    if references:
+        raise HTTPException(
+            409,
+            detail={
+                "code": "channel_in_use",
+                "count": len(references),
+                "references": references,
+            },
+        )
     db.delete(row)
     db.commit()
     return {"ok": True}
+
+
+def _channel_references(db, channel_id: int) -> list[dict]:
+    """列出仍引用该渠道的提醒和组合订阅。"""
+    references: list[dict] = []
+    for rule in db.scalars(select(AlertRule)).all():
+        if channel_id in _json_ids(rule.channel_ids):
+            references.append({"kind": "alert", "id": rule.id})
+    for portfolio in db.scalars(select(Portfolio)).all():
+        if channel_id in _json_ids(portfolio.report_push_channel_ids):
+            references.append({"kind": "portfolio", "id": portfolio.id})
+    return references
+
+
+def _json_ids(value: str | None) -> list[int]:
+    try:
+        items = json.loads(value or "[]")
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(items, list):
+        return []
+    return [int(item) for item in items if isinstance(item, int)]
 
 
 @router.post("/test")
