@@ -1,28 +1,44 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 
 from sqlalchemy import select
 
-from src.crazygame.domain.models import AppSetting, InboxMessage, NotifyChannel
+from src.crazygame.domain.models import (
+    InboxMessage,
+    NotifyChannel,
+    Portfolio,
+    PortfolioReport,
+    utc_now,
+)
 
 
-def read_daily_review_settings(session_factory) -> dict:
-    """读取日报推送设置；缺省时写入应用内、不推送外部渠道。"""
-    with session_factory() as db:
-        row = db.get(AppSetting, "daily_review")
-        value = {}
-        if row is not None and row.value:
-            try:
-                parsed = json.loads(row.value)
-            except json.JSONDecodeError:
-                parsed = {}
-            if isinstance(parsed, dict):
-                value = parsed
-    channel_ids = [
-        int(item) for item in value.get("channel_ids", []) if isinstance(item, int)
-    ]
-    return {"in_app": bool(value.get("in_app", True)), "channel_ids": channel_ids}
+def _channel_ids(value: str | None) -> list[int]:
+    try:
+        items = json.loads(value or "[]")
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(items, list):
+        return []
+    return [int(item) for item in items if isinstance(item, int)]
+
+
+def should_push_report(portfolio: Portfolio, trade_date: date) -> bool:
+    """判断组合当天生成的日报是否应该推送外部渠道。"""
+    if not portfolio.report_push_enabled:
+        return False
+    if not _channel_ids(portfolio.report_push_channel_ids):
+        return False
+    if not portfolio.report_last_pushed_on:
+        return True
+    try:
+        last_pushed = date.fromisoformat(portfolio.report_last_pushed_on)
+    except ValueError:
+        return True
+    return (trade_date - last_pushed).days >= (
+        portfolio.report_push_frequency_days or 1
+    )
 
 
 def deliver_report(
@@ -78,43 +94,88 @@ def deliver_report(
     return results
 
 
-def publish_report(
+def dispatch_report(
     *,
     session_factory,
     secret_box,
     sender,
+    report_id: int,
     portfolio_id: int,
-    portfolio_name: str,
     trade_date: str,
     content_markdown: str,
     payload: dict,
 ) -> dict:
-    """把日报投递到应用内消息中心与设置里选中的外部渠道。"""
-    settings = read_daily_review_settings(session_factory)
-    title = f"{portfolio_name} · {trade_date} 日报"
-    if settings["in_app"]:
-        with session_factory() as db:
-            db.add(
-                InboxMessage(
-                    kind="report",
-                    title=title,
-                    summary=(
-                        f"今日 {payload.get('day_pnl', 0):+.2f}"
-                        f"（{(payload.get('day_pnl_pct') or 0):+.2f}%），"
-                        f"连续正收益 {payload.get('streak', 0)} 天"
-                    ),
-                    body=content_markdown,
-                    ref_kind="portfolio",
-                    ref_id=portfolio_id,
-                )
+    """写当天应用内消息（幂等），再按组合配置决定是否推送外部渠道。
+
+    `PortfolioReport.notified_at` 与 InboxMessage 在同一事务写入，保证手动提前
+    生成、定时任务、重试和启动补跑都不会重复写消息。外部推送失败不回滚消息，
+    也不在当天重复投递。
+    """
+    with session_factory() as db:
+        report = db.get(PortfolioReport, report_id)
+        portfolio = db.get(Portfolio, portfolio_id)
+        if report is None or portfolio is None:
+            return {
+                "in_app": False,
+                "push_enabled": False,
+                "deliveries": [],
+                "error": "report_missing",
+            }
+        title = f"{portfolio.name} · {trade_date} 日报"
+        if report.notified_at is not None:
+            return {
+                "title": title,
+                "in_app": True,
+                "push_enabled": False,
+                "deliveries": [],
+                "skipped": True,
+            }
+
+        db.add(
+            InboxMessage(
+                kind="report",
+                title=title,
+                summary=(
+                    f"今日 {payload.get('day_pnl', 0):+.2f}"
+                    f"（{(payload.get('day_pnl_pct') or 0):+.2f}%），"
+                    f"连续正收益 {payload.get('streak', 0)} 天"
+                ),
+                body=content_markdown,
+                ref_kind="portfolio",
+                ref_id=portfolio_id,
             )
-            db.commit()
-    deliveries = deliver_report(
-        session_factory=session_factory,
-        secret_box=secret_box,
-        sender=sender,
-        title=title,
-        content=content_markdown,
-        channel_ids=settings["channel_ids"],
+        )
+        report.notified_at = utc_now()
+        try:
+            trade_day = date.fromisoformat(trade_date)
+        except ValueError:
+            trade_day = None
+        push_enabled = bool(trade_day) and should_push_report(portfolio, trade_day)
+        channel_ids = _channel_ids(portfolio.report_push_channel_ids)
+        db.commit()
+
+    deliveries = (
+        deliver_report(
+            session_factory=session_factory,
+            secret_box=secret_box,
+            sender=sender,
+            title=title,
+            content=content_markdown,
+            channel_ids=channel_ids,
+        )
+        if push_enabled
+        else []
     )
-    return {"title": title, "in_app": settings["in_app"], "deliveries": deliveries}
+    if any(item["ok"] for item in deliveries):
+        with session_factory() as db:
+            portfolio = db.get(Portfolio, portfolio_id)
+            if portfolio is not None:
+                portfolio.report_last_pushed_on = trade_date
+                db.commit()
+
+    return {
+        "title": title,
+        "in_app": True,
+        "push_enabled": push_enabled,
+        "deliveries": deliveries,
+    }

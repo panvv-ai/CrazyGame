@@ -1,19 +1,23 @@
 from __future__ import annotations
 
 import asyncio
-import json
+import logging
 from datetime import datetime
+from threading import RLock
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from src.crazygame.core.calendar import is_trading_day
-from src.crazygame.domain.models import AppSetting, Portfolio
+from src.crazygame.domain.models import AppSetting
 from src.crazygame.services.ai import resolve_runtime_ai_client
 from src.crazygame.services.alert_service import AlertScanner, DeliveryWorker
 from src.crazygame.services.portfolio_report import PortfolioReportService
 from src.crazygame.services.portfolio_service import PortfolioService
-from src.crazygame.services.report_delivery import publish_report
+from src.crazygame.services.report_delivery import dispatch_report
+
+logger = logging.getLogger(__name__)
+_REPORT_LOCK = RLock()
 
 
 def _language(session_factory) -> str:
@@ -22,24 +26,10 @@ def _language(session_factory) -> str:
         return row.value if row is not None and row.value else "zh-CN"
 
 
-def _daily_reports_enabled(session_factory) -> bool:
-    with session_factory() as db:
-        row = db.get(AppSetting, "daily_review")
-        if row is None or not row.value:
-            return True
-        try:
-            return bool(json.loads(row.value).get("enabled", True))
-        except (json.JSONDecodeError, AttributeError):
-            return True
-
-
-def generate_portfolio_reports(app, *, now: datetime | None = None) -> list[dict]:
-    """生成当日全部已订阅组合的日报，并为每份成功日报写一条未读消息。"""
+def _generate_portfolio_reports(app, *, now: datetime | None = None) -> list[dict]:
     config = app.state.config
     timezone = ZoneInfo(config.app_timezone)
     today = (now or datetime.now(timezone)).date()
-    if not _daily_reports_enabled(app.state.session_factory):
-        return []
     if not is_trading_day("CN", today):
         return []
 
@@ -64,23 +54,61 @@ def generate_portfolio_reports(app, *, now: datetime | None = None) -> list[dict
     results = service.generate_all(today, language=_language(app.state.session_factory))
 
     for result in results:
-        if result.get("status") != "success" or result.get("cached"):
+        if result.get("status") != "success":
             continue
-        payload = result.get("payload") or {}
-        with app.state.session_factory() as db:
-            portfolio = db.get(Portfolio, result["portfolio_id"])
-            name = portfolio.name if portfolio is not None else "组合"
-        result["delivery"] = publish_report(
-            session_factory=app.state.session_factory,
-            secret_box=app.state.secret_box,
-            sender=app.state.notification_sender,
-            portfolio_id=result["portfolio_id"],
-            portfolio_name=name,
-            trade_date=result["trade_date"],
-            content_markdown=result.get("content_markdown", ""),
-            payload=payload,
-        )
+        report_id = result.get("id")
+        if report_id is None:
+            continue
+        try:
+            result["delivery"] = dispatch_report(
+                session_factory=app.state.session_factory,
+                secret_box=app.state.secret_box,
+                sender=app.state.notification_sender,
+                report_id=report_id,
+                portfolio_id=result["portfolio_id"],
+                trade_date=result["trade_date"],
+                content_markdown=result.get("content_markdown", ""),
+                payload=result.get("payload") or {},
+            )
+        except Exception as error:
+            logger.exception(
+                "report dispatch failed for portfolio %s",
+                result.get("portfolio_id"),
+            )
+            result["delivery"] = {
+                "in_app": False,
+                "push_enabled": False,
+                "deliveries": [],
+                "error": str(error),
+            }
     return results
+
+
+def generate_portfolio_reports(app, *, now: datetime | None = None) -> list[dict]:
+    """生成当日已订阅组合的日报并幂等通知；串行化避免定时与补跑重叠。"""
+    with _REPORT_LOCK:
+        return _generate_portfolio_reports(app, now=now)
+
+
+def catch_up_daily_reports(app, *, now: datetime | None = None) -> None:
+    """启动时补跑当天日报；只补当天，不补历史。"""
+    config = app.state.config
+    timezone = ZoneInfo(config.app_timezone)
+    current = now or datetime.now(timezone)
+    report_at = current.replace(
+        hour=config.portfolio_report_hour,
+        minute=config.portfolio_report_minute,
+        second=0,
+        microsecond=0,
+    )
+    if current < report_at:
+        return
+    if not is_trading_day("CN", current.date()):
+        return
+    try:
+        generate_portfolio_reports(app, now=current)
+    except Exception:
+        logger.exception("daily report catch-up failed")
 
 
 def build_scheduler(app) -> AsyncIOScheduler:

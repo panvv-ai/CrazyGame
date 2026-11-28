@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -45,10 +46,16 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         ensure_schema(engine)
         scheduler = None
         if app_config.enable_scheduler:
-            from src.crazygame.services.scheduler import build_scheduler
+            from src.crazygame.services.scheduler import (
+                build_scheduler,
+                catch_up_daily_reports,
+            )
 
             scheduler = build_scheduler(_app)
             scheduler.start()
+            asyncio.create_task(
+                asyncio.to_thread(catch_up_daily_reports, _app)
+            )
         yield
         if scheduler is not None:
             scheduler.shutdown(wait=False)

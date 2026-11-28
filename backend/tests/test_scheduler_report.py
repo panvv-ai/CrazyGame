@@ -6,8 +6,12 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
-from src.crazygame.domain.models import AppSetting, InboxMessage, Portfolio
-from src.crazygame.services.scheduler import build_scheduler, generate_portfolio_reports
+from src.crazygame.domain.models import AppSetting, InboxMessage, Portfolio, PortfolioReport
+from src.crazygame.services.scheduler import (
+    build_scheduler,
+    catch_up_daily_reports,
+    generate_portfolio_reports,
+)
 from support import make_client, quote, seed_instruments
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -106,7 +110,7 @@ def test_non_trading_day_skips_generation(tmp_path: Path):
         assert db.scalars(select(PortfolioReport)).all() == []
 
 
-def test_disabled_daily_review_skips_generation(tmp_path: Path):
+def test_legacy_global_switch_no_longer_skips_generation(tmp_path: Path):
     client = make_client(tmp_path)
     stock_portfolio(client, subscribed=True)
     with client.app.state.session_factory() as db:
@@ -120,6 +124,42 @@ def test_disabled_daily_review_skips_generation(tmp_path: Path):
 
     generate_portfolio_reports(
         client.app, now=datetime(2026, 11, 27, 16, 30, tzinfo=SHANGHAI)
+    )
+
+    assert len(inbox_rows(client)) == 1
+
+
+def test_generated_report_marks_notified_at(tmp_path: Path):
+    client = make_client(tmp_path)
+    stock_portfolio(client, subscribed=True)
+
+    generate_portfolio_reports(
+        client.app, now=datetime(2026, 11, 27, 16, 30, tzinfo=SHANGHAI)
+    )
+
+    with client.app.state.session_factory() as db:
+        row = db.scalars(select(PortfolioReport)).first()
+        assert row is not None
+        assert row.notified_at is not None
+
+
+def test_startup_catch_up_generates_today_after_report_time(tmp_path: Path):
+    client = make_client(tmp_path)
+    stock_portfolio(client, subscribed=True)
+
+    catch_up_daily_reports(
+        client.app, now=datetime(2026, 11, 27, 17, 0, tzinfo=SHANGHAI)
+    )
+
+    assert len(inbox_rows(client)) == 1
+
+
+def test_startup_catch_up_does_nothing_before_report_time(tmp_path: Path):
+    client = make_client(tmp_path)
+    stock_portfolio(client, subscribed=True)
+
+    catch_up_daily_reports(
+        client.app, now=datetime(2026, 11, 27, 16, 0, tzinfo=SHANGHAI)
     )
 
     assert inbox_rows(client) == []

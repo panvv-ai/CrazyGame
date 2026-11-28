@@ -23,7 +23,6 @@ from src.crazygame.services.portfolio_report import (
     report_dict,
 )
 from src.crazygame.services.portfolio_service import PortfolioError, PortfolioService
-from src.crazygame.services.report_delivery import publish_report
 
 router = APIRouter()
 
@@ -303,17 +302,6 @@ def run_report(
         raise HTTPException(502, detail={"code": str(error) or "report_failed"}) from error
     if result.get("status") != "success":
         raise HTTPException(502, detail={"code": result.get("error") or "report_failed"})
-    if not result.get("cached"):
-        result["delivery"] = publish_report(
-            session_factory=request.app.state.session_factory,
-            secret_box=request.app.state.secret_box,
-            sender=request.app.state.notification_sender,
-            portfolio_id=portfolio_id,
-            portfolio_name=portfolio.name,
-            trade_date=result["trade_date"],
-            content_markdown=result.get("content_markdown", ""),
-            payload=result.get("payload") or {},
-        )
     return result
 
 

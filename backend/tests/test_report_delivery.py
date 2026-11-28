@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 
-from src.crazygame.domain.models import InboxMessage, NotifyChannel
-from src.crazygame.services.report_delivery import publish_report
+from src.crazygame.domain.models import InboxMessage, NotifyChannel, Portfolio
+from src.crazygame.services.scheduler import generate_portfolio_reports
 from support import make_client, quote, seed_instruments
+
+SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 
 class FakeSender:
@@ -42,111 +46,191 @@ def add_channel(client, **overrides) -> int:
     return response.json()["id"]
 
 
-def set_review_settings(client, *, channel_ids, in_app=True) -> dict:
-    response = client.put(
-        "/api/settings",
+def seed_portfolio(client) -> int:
+    cn_id, _ = seed_instruments(client)
+    client.app.state.quote_service.quotes["600519"] = quote(
+        "600519", current_price=1510.0, previous_close=1500.0
+    )
+    created = client.post(
+        "/api/portfolios",
+        json={"name": "我的持仓", "description": "", "instrument_ids": [cn_id]},
+    )
+    assert created.status_code == 201, created.text
+    portfolio_id = created.json()["id"]
+    trade = client.post(
+        f"/api/portfolios/{portfolio_id}/trades",
         json={
-            "language": "zh-CN",
-            "daily_review_channel_ids": channel_ids,
-            "daily_review_in_app": in_app,
-            "daily_review_enabled": True,
+            "instrument_id": cn_id,
+            "side": "buy",
+            "trade_date": "2026-11-24",
+            "input_mode": "amount",
+            "amount": 3000.0,
+        },
+    )
+    assert trade.status_code == 201, trade.text
+    return portfolio_id
+
+
+def set_subscription(
+    client, portfolio_id: int, *, channel_ids: list[int], frequency_days: int = 1
+) -> None:
+    response = client.put(
+        f"/api/portfolios/{portfolio_id}", json={"report_subscribed": True}
+    )
+    assert response.status_code == 200, response.text
+    response = client.put(
+        f"/api/portfolios/{portfolio_id}/subscription",
+        json={
+            "push_enabled": bool(channel_ids),
+            "channel_ids": channel_ids,
+            "frequency_days": frequency_days,
         },
     )
     assert response.status_code == 200, response.text
-    return response.json()
 
 
-def publish(client, sender, portfolio_id: int = 1) -> dict:
-    return publish_report(
-        session_factory=client.app.state.session_factory,
-        secret_box=client.app.state.secret_box,
-        sender=sender,
-        portfolio_id=portfolio_id,
-        portfolio_name="我的持仓",
-        trade_date="2026-11-28",
-        content_markdown="## 复盘\n\n- 集中度很高",
-        payload={"day_pnl": 12.5, "day_pnl_pct": 1.2, "streak": 3},
-    )
+def generate(client, at: datetime) -> None:
+    generate_portfolio_reports(client.app, now=at)
 
 
 def inbox_count(client) -> int:
     with client.app.state.session_factory() as db:
-        return int(
-            db.scalar(select(func.count()).select_from(InboxMessage)) or 0
-        )
+        return int(db.scalar(select(func.count()).select_from(InboxMessage)) or 0)
 
 
-def test_review_settings_default_to_in_app_only(tmp_path: Path):
+def last_pushed_on(client, portfolio_id: int) -> str | None:
+    with client.app.state.session_factory() as db:
+        return db.get(Portfolio, portfolio_id).report_last_pushed_on
+
+
+def test_report_writes_inbox_and_pushes_selected_channel(tmp_path: Path):
     client = make_client(tmp_path)
-    body = client.get("/api/settings").json()
-    assert body["daily_review_in_app"] is True
-    assert body["daily_review_channel_ids"] == []
-
-
-def test_settings_round_trip_in_app_flag(tmp_path: Path):
-    client = make_client(tmp_path)
-    set_review_settings(client, channel_ids=[3], in_app=False)
-    body = client.get("/api/settings").json()
-    assert body["daily_review_in_app"] is False
-    assert body["daily_review_channel_ids"] == [3]
-
-
-def test_publish_writes_inbox_and_pushes_selected_channel(tmp_path: Path):
-    client = make_client(tmp_path)
+    portfolio_id = seed_portfolio(client)
     channel_id = add_channel(client)
-    set_review_settings(client, channel_ids=[channel_id], in_app=True)
+    set_subscription(client, portfolio_id, channel_ids=[channel_id])
     sender = FakeSender()
+    client.app.state.notification_sender = sender
 
-    result = publish(client, sender)
+    generate(client, datetime(2026, 11, 27, 16, 30, tzinfo=SHANGHAI))
 
-    assert result["in_app"] is True
-    assert [item["ok"] for item in result["deliveries"]] == [True]
     assert inbox_count(client) == 1
     assert len(sender.calls) == 1
     assert sender.calls[0]["type"] == "feishu"
     assert sender.calls[0]["config"]["webhook_url"] == "https://example.com/hook"
-    assert "集中度很高" in sender.calls[0]["content"]
+    assert last_pushed_on(client, portfolio_id) == "2026-11-27"
 
 
-def test_publish_skips_inbox_when_in_app_is_off(tmp_path: Path):
+def test_report_is_in_app_only_when_push_is_disabled(tmp_path: Path):
     client = make_client(tmp_path)
-    channel_id = add_channel(client)
-    set_review_settings(client, channel_ids=[channel_id], in_app=False)
+    portfolio_id = seed_portfolio(client)
+    set_subscription(client, portfolio_id, channel_ids=[])
     sender = FakeSender()
+    client.app.state.notification_sender = sender
 
-    result = publish(client, sender)
+    generate(client, datetime(2026, 11, 27, 16, 30, tzinfo=SHANGHAI))
 
-    assert result["in_app"] is False
-    assert inbox_count(client) == 0
+    assert inbox_count(client) == 1
+    assert sender.calls == []
+    assert last_pushed_on(client, portfolio_id) is None
+
+
+def test_report_frequency_skips_external_push_until_due(tmp_path: Path):
+    client = make_client(tmp_path)
+    portfolio_id = seed_portfolio(client)
+    channel_id = add_channel(client)
+    set_subscription(
+        client, portfolio_id, channel_ids=[channel_id], frequency_days=7
+    )
+    sender = FakeSender()
+    client.app.state.notification_sender = sender
+
+    generate(client, datetime(2026, 11, 27, 16, 30, tzinfo=SHANGHAI))
+    generate(client, datetime(2026, 11, 30, 16, 30, tzinfo=SHANGHAI))
+
+    assert inbox_count(client) == 2
+    assert len(sender.calls) == 1
+    assert last_pushed_on(client, portfolio_id) == "2026-11-27"
+
+
+def test_report_frequency_pushes_again_when_due(tmp_path: Path):
+    client = make_client(tmp_path)
+    portfolio_id = seed_portfolio(client)
+    channel_id = add_channel(client)
+    set_subscription(
+        client, portfolio_id, channel_ids=[channel_id], frequency_days=7
+    )
+    sender = FakeSender()
+    client.app.state.notification_sender = sender
+
+    generate(client, datetime(2026, 11, 27, 16, 30, tzinfo=SHANGHAI))
+    generate(client, datetime(2026, 12, 4, 16, 30, tzinfo=SHANGHAI))
+
+    assert inbox_count(client) == 2
+    assert len(sender.calls) == 2
+    assert last_pushed_on(client, portfolio_id) == "2026-12-04"
+
+
+def test_same_day_retry_does_not_duplicate_inbox_or_push(tmp_path: Path):
+    client = make_client(tmp_path)
+    portfolio_id = seed_portfolio(client)
+    channel_id = add_channel(client)
+    set_subscription(client, portfolio_id, channel_ids=[channel_id])
+    sender = FakeSender()
+    client.app.state.notification_sender = sender
+
+    generate(client, datetime(2026, 11, 27, 16, 30, tzinfo=SHANGHAI))
+    generate(client, datetime(2026, 11, 27, 16, 38, tzinfo=SHANGHAI))
+
+    assert inbox_count(client) == 1
     assert len(sender.calls) == 1
 
 
-def test_publish_skips_disabled_channels(tmp_path: Path):
+def test_manual_report_does_not_notify_but_scheduler_still_does(tmp_path: Path):
     client = make_client(tmp_path)
-    channel_id = add_channel(client, enabled=False)
-    set_review_settings(client, channel_ids=[channel_id], in_app=False)
-    sender = FakeSender()
-
-    result = publish(client, sender)
-
-    assert sender.calls == []
-    assert result["deliveries"][0]["ok"] is False
-    assert result["deliveries"][0]["error"] == "channel_unavailable"
-
-
-def test_publish_survives_a_channel_error(tmp_path: Path):
-    client = make_client(tmp_path)
+    portfolio_id = seed_portfolio(client)
     channel_id = add_channel(client)
-    set_review_settings(client, channel_ids=[channel_id], in_app=False)
+    set_subscription(client, portfolio_id, channel_ids=[channel_id])
+    sender = FakeSender()
+    client.app.state.notification_sender = sender
 
-    class Boom(FakeSender):
-        def send(self, *args, **kwargs):
-            raise RuntimeError("webhook rejected")
+    response = client.post(f"/api/portfolios/{portfolio_id}/report/run", json={})
+    assert response.status_code == 200, response.text
+    assert inbox_count(client) == 0
+    assert sender.calls == []
 
-    result = publish(client, Boom())
+    generate(client, datetime(2026, 11, 27, 16, 30, tzinfo=SHANGHAI))
 
-    assert result["deliveries"][0]["ok"] is False
-    assert "webhook rejected" in result["deliveries"][0]["error"]
+    assert inbox_count(client) == 1
+    assert len(sender.calls) == 1
+
+
+def test_push_failure_keeps_inbox_and_does_not_mark_pushed(tmp_path: Path):
+    client = make_client(tmp_path)
+    portfolio_id = seed_portfolio(client)
+    channel_id = add_channel(client)
+    set_subscription(client, portfolio_id, channel_ids=[channel_id])
+    client.app.state.notification_sender = FakeSender(ok=False)
+
+    generate(client, datetime(2026, 11, 27, 16, 30, tzinfo=SHANGHAI))
+
+    assert inbox_count(client) == 1
+    assert last_pushed_on(client, portfolio_id) is None
+
+
+def test_disabled_channel_after_configuration_is_skipped(tmp_path: Path):
+    client = make_client(tmp_path)
+    portfolio_id = seed_portfolio(client)
+    channel_id = add_channel(client)
+    set_subscription(client, portfolio_id, channel_ids=[channel_id])
+    client.put(f"/api/channels/{channel_id}", json={"enabled": False})
+    sender = FakeSender()
+    client.app.state.notification_sender = sender
+
+    generate(client, datetime(2026, 11, 27, 16, 30, tzinfo=SHANGHAI))
+
+    assert inbox_count(client) == 1
+    assert sender.calls == []
+    assert last_pushed_on(client, portfolio_id) is None
 
 
 def test_channel_update_keeps_masked_secret(tmp_path: Path):
@@ -174,48 +258,3 @@ def test_channel_update_keeps_masked_secret(tmp_path: Path):
     assert row.name == "飞书 · 生产"
     assert config["webhook_url"] == "https://example.com/hook"
     assert config["app_url"] == "http://127.0.0.1:8000"
-
-
-def seed_portfolio(client) -> int:
-    cn_id, _ = seed_instruments(client)
-    client.app.state.quote_service.quotes["600519"] = quote(
-        "600519", current_price=1510.0, previous_close=1500.0
-    )
-    created = client.post(
-        "/api/portfolios",
-        json={"name": "我的持仓", "description": "", "instrument_ids": [cn_id]},
-    )
-    assert created.status_code == 201, created.text
-    portfolio_id = created.json()["id"]
-    trade = client.post(
-        f"/api/portfolios/{portfolio_id}/trades",
-        json={
-            "instrument_id": cn_id,
-            "side": "buy",
-            "trade_date": "2026-11-24",
-            "input_mode": "amount",
-            "amount": 3000.0,
-        },
-    )
-    assert trade.status_code == 201, trade.text
-    return portfolio_id
-
-
-def test_run_report_endpoint_generates_and_delivers(tmp_path: Path):
-    client = make_client(tmp_path)
-    portfolio_id = seed_portfolio(client)
-    channel_id = add_channel(client)
-    set_review_settings(client, channel_ids=[channel_id], in_app=True)
-    sender = FakeSender()
-    client.app.state.notification_sender = sender
-
-    response = client.post(f"/api/portfolios/{portfolio_id}/report/run", json={})
-
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["status"] == "success"
-    assert body["content_markdown"].strip()
-    assert body["delivery"]["in_app"] is True
-    assert body["delivery"]["deliveries"][0]["ok"] is True
-    assert len(sender.calls) == 1
-    assert inbox_count(client) == 1
