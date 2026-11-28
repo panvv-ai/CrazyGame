@@ -354,7 +354,7 @@ describe('PortfoliosPage', () => {
     expect(screen.getByTestId('trade-dialog')).toBeTruthy()
   })
 
-  it('discards staged trades without a prompt when cancelled', async () => {
+  it('warns when cancelled with staged trades', async () => {
     mockAll()
     renderPage()
 
@@ -366,9 +366,41 @@ describe('PortfoliosPage', () => {
     fireEvent.click(screen.getByTestId('trade-cancel'))
 
     await waitFor(() => {
+      expect(screen.getByText(i18n.t('portfolios.pendingCloseTitle'))).toBeTruthy()
+    })
+    expect(screen.getByTestId('trade-dialog')).toBeTruthy()
+    expect(api.addTrade).not.toHaveBeenCalled()
+  })
+
+  it('closes straight away when cancelled with nothing staged', async () => {
+    mockAll()
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('open-trade'))
+    fireEvent.click(await screen.findByTestId('trade-cancel'))
+
+    await waitFor(() => {
       expect(screen.queryByTestId('trade-dialog')).toBeNull()
     })
     expect(screen.queryByText(i18n.t('portfolios.pendingCloseTitle'))).toBeNull()
+    expect(api.addTrade).not.toHaveBeenCalled()
+  })
+
+  it('discards staged trades once the close warning is confirmed', async () => {
+    mockAll()
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('open-trade'))
+    fireEvent.change(await screen.findByTestId('trade-amount'), {
+      target: { value: '1000' },
+    })
+    fireEvent.click(screen.getByTestId('stage-next'))
+    fireEvent.click(screen.getByTestId('trade-cancel'))
+    fireEvent.click(screen.getByTestId('close-anyway'))
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('trade-dialog')).toBeNull()
+    })
     expect(api.addTrade).not.toHaveBeenCalled()
   })
 

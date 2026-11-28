@@ -1418,7 +1418,7 @@ export function PortfoliosPage() {
                   type="button"
                   className="button button-secondary"
                   data-testid="trade-cancel"
-                  onClick={discardTrade}
+                  onClick={requestCloseTrade}
                 >
                   {t('common.cancel')}
                 </button>
