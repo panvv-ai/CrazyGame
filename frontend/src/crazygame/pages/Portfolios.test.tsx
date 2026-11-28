@@ -20,6 +20,8 @@ vi.mock('../api', () => ({
     search: vi.fn(),
     watchlistQuotes: vi.fn(),
     instrumentSeries: vi.fn(),
+    channels: vi.fn(),
+    updatePortfolioSubscription: vi.fn(),
   },
 }))
 
@@ -91,6 +93,9 @@ const detail = {
   ],
 }
 
+const subscribedSummary = { ...summary, report_subscribed: true }
+const subscribedDetail = { ...detail, report_subscribed: true }
+
 function mockAll(overrides: { detail?: unknown; summary?: unknown } = {}) {
   vi.mocked(api.portfolios).mockResolvedValue({
     items: [overrides.summary ?? summary],
@@ -147,6 +152,21 @@ function mockAll(overrides: { detail?: unknown; summary?: unknown } = {}) {
   } as never)
   vi.mocked(api.createPortfolio).mockResolvedValue(detail as never)
   vi.mocked(api.addTrade).mockResolvedValue(detail.trades[0] as never)
+  vi.mocked(api.channels).mockResolvedValue({
+    items: [
+      { id: 7, name: '飞书', type: 'feishu', config: {}, enabled: true },
+    ],
+  } as never)
+  vi.mocked(api.updatePortfolioSubscription).mockResolvedValue({
+    ...summary,
+    report_subscribed: true,
+    subscription: {
+      ...summary.subscription,
+      push_enabled: true,
+      channel_ids: [7],
+      frequency_days: 2,
+    },
+  } as never)
 }
 
 function renderPage() {
@@ -482,5 +502,63 @@ describe('PortfoliosPage', () => {
     await waitFor(() => {
       expect(api.removePortfolio).toHaveBeenCalledWith(1)
     })
+  })
+
+  it('hides the subscription config entry when the portfolio is not subscribed', async () => {
+    mockAll()
+    renderPage()
+
+    await screen.findByTestId('subscribe-toggle')
+    expect(screen.queryByTestId('subscription-config')).toBeNull()
+  })
+
+  it('opens the subscription dialog for a subscribed portfolio', async () => {
+    mockAll({ summary: subscribedSummary, detail: subscribedDetail })
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('subscription-config'))
+
+    expect(await screen.findByTestId('subscription-dialog')).toBeInTheDocument()
+    expect(screen.getByTestId('subscription-in-app').textContent).toContain(
+      i18n.t('common.inAppOnly')
+    )
+  })
+
+  it('saves push channels and frequency from the subscription dialog', async () => {
+    mockAll({ summary: subscribedSummary, detail: subscribedDetail })
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('subscription-config'))
+    fireEvent.click(await screen.findByTestId('subscription-push-toggle'))
+    fireEvent.click(await screen.findByTestId('channel-chip'))
+    fireEvent.click(screen.getByTestId('subscription-frequency'))
+    fireEvent.click(
+      await screen.findByRole('option', {
+        name: i18n.t('subscription.frequency2'),
+      })
+    )
+    fireEvent.click(screen.getByTestId('subscription-save'))
+
+    await waitFor(() => {
+      expect(api.updatePortfolioSubscription).toHaveBeenCalledWith(1, {
+        push_enabled: true,
+        channel_ids: [7],
+        frequency_days: 2,
+      })
+    })
+  })
+
+  it('requires a channel before enabling external push', async () => {
+    mockAll({ summary: subscribedSummary, detail: subscribedDetail })
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('subscription-config'))
+    fireEvent.click(await screen.findByTestId('subscription-push-toggle'))
+    fireEvent.click(screen.getByTestId('subscription-save'))
+
+    expect(
+      await screen.findByText(i18n.t('subscription.pushRequired'))
+    ).toBeInTheDocument()
+    expect(api.updatePortfolioSubscription).not.toHaveBeenCalled()
   })
 })

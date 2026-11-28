@@ -7,6 +7,7 @@ import {
   ChevronDown,
   Pencil,
   Search,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react'
@@ -17,6 +18,7 @@ import { Dialog } from '../components/Dialog'
 import { MarkdownReport } from '../components/MarkdownReport'
 import { NewBadge } from '../components/NewBadge'
 import { ScopeTag } from '../components/ScopeTag'
+import { SubscriptionDialog } from '../components/SubscriptionDialog'
 import { Button, PageHeader } from '../components/ui'
 import { SCOPE_LABELS, changeClass, formatMoney, formatPercent, type Language } from '../lib'
 import type {
@@ -117,6 +119,7 @@ export function PortfoliosPage() {
   const [tradeError, setTradeError] = useState('')
   const [closeGuard, setCloseGuard] = useState(false)
   const [newOpen, setNewOpen] = useState(false)
+  const [subscriptionOpen, setSubscriptionOpen] = useState(false)
   const [newName, setNewName] = useState('')
   const [newDescription, setNewDescription] = useState('')
   const [newCapital, setNewCapital] = useState('')
@@ -263,6 +266,13 @@ export function PortfoliosPage() {
     } catch {
       setDetail({ ...detail, report_subscribed: !next })
     }
+  }
+
+  function applySubscription(updated: PortfolioSummary) {
+    setDetail((current) => (current ? { ...current, ...updated } : current))
+    setItems((current) =>
+      current.map((item) => (item.id === updated.id ? updated : item))
+    )
   }
 
   const hasTrades = (detail?.trades.length ?? 0) > 0
@@ -687,6 +697,17 @@ export function PortfoliosPage() {
                     <span className="pf-switch-track" />
                     {t('portfolios.subscribe')}
                   </label>
+                  {detail.report_subscribed ? (
+                    <button
+                      type="button"
+                      className="button button-secondary pf-subscription-action"
+                      data-testid="subscription-config"
+                      onClick={() => setSubscriptionOpen(true)}
+                    >
+                      <SlidersHorizontal size={14} />
+                      {t('subscription.configure')}
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className="button button-secondary pf-edit-action"
@@ -1466,6 +1487,13 @@ export function PortfoliosPage() {
           </footer>
         </div>
       </Dialog>
+
+      <SubscriptionDialog
+        open={subscriptionOpen}
+        portfolio={detail}
+        onClose={() => setSubscriptionOpen(false)}
+        onSaved={applySubscription}
+      />
     </>
   )
 }

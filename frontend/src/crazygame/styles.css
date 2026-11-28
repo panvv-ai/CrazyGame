@@ -3602,6 +3602,61 @@ strong {
     0 2rem 5rem -2rem oklch(6% 0.03 260 / 0.95),
     inset 0 1px 0 oklch(92% 0.02 250 / 0.08);
 }
+.pf-dialog.subscription-dialog {
+  width: min(36rem, calc(100vw - 2rem));
+}
+.subscription-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem 0;
+  border-top: 1px solid var(--color-rule);
+}
+.subscription-row:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.subscription-row .label {
+  display: grid;
+  min-width: 0;
+  gap: 0.2rem;
+}
+.subscription-row .label strong {
+  font-size: 0.86rem;
+  font-weight: 620;
+}
+.subscription-row .label span {
+  color: var(--color-faint);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+.subscription-block {
+  display: grid;
+  gap: 0.5rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--color-rule);
+}
+.subscription-channels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.subscription-locked {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  cursor: default;
+}
+.subscription-locked svg {
+  opacity: 0.75;
+}
+.subscription-empty {
+  margin: 0;
+  color: var(--color-faint);
+  font-size: 0.72rem;
+}
 .pf-dialog-head {
   display: flex;
   align-items: flex-start;
@@ -3811,6 +3866,11 @@ strong {
 .select-menu-trigger:hover,
 .select-menu-trigger[aria-expanded='true'] {
   border-color: oklch(74% 0.14 262 / 0.55);
+}
+.select-menu-trigger:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  border-color: var(--color-rule-strong);
 }
 .select-menu-copy {
   display: grid;

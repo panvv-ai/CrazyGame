@@ -16,6 +16,7 @@ export function SelectMenu({
   testId,
   ariaLabel,
   placeholder = '--',
+  disabled = false,
 }: {
   id?: string
   value: string
@@ -24,6 +25,7 @@ export function SelectMenu({
   testId?: string
   ariaLabel?: string
   placeholder?: string
+  disabled?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [style, setStyle] = useState<CSSProperties | null>(null)
@@ -65,6 +67,10 @@ export function SelectMenu({
   }, [open])
 
   useEffect(() => {
+    if (disabled) setOpen(false)
+  }, [disabled])
+
+  useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
@@ -93,6 +99,7 @@ export function SelectMenu({
         aria-expanded={open}
         aria-label={ariaLabel}
         data-testid={testId}
+        disabled={disabled}
         onClick={() => setOpen((visible) => !visible)}
       >
         <span className="select-menu-copy">
