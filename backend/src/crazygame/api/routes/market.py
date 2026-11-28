@@ -199,8 +199,14 @@ def reorder_watchlist(payload: WatchlistOrder, db: Session = Depends(get_session
     if len(set(payload.item_ids)) != len(payload.item_ids):
         raise HTTPException(422, "duplicate watchlist items")
 
-    positions = [index for index, row in enumerate(rows) if row.kind == payload.kind]
+    if payload.kind == "all":
+        positions = list(range(len(rows)))
+    else:
+        positions = [index for index, row in enumerate(rows) if row.kind == payload.kind]
     kind_rows = [rows[index] for index in positions]
+    target_ids = {row.id for row in kind_rows}
+    if any(item_id not in target_ids for item_id in payload.item_ids):
+        raise HTTPException(422, "watchlist items outside the reorder scope")
     slots = [index for index, row in enumerate(kind_rows) if row.id in payload.item_ids]
     for slot, item_id in zip(slots, payload.item_ids):
         kind_rows[slot] = rows_by_id[item_id]

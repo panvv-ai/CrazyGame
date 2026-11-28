@@ -131,7 +131,7 @@ export function WatchlistPage() {
   const [items, setItems] = useState<WatchlistItem[]>([])
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState<'all' | InstrumentScope>('all')
-  const [view, setView] = useState<'mixed' | 'grouped'>('mixed')
+  const [view, setView] = useState<'mixed' | 'grouped'>('grouped')
   const [sparklines, setSparklines] = useState<Record<number, number[]>>({})
   const [chartItem, setChartItem] = useState<WatchlistItem | null>(null)
   const [recognized, setRecognized] = useState<RecognizedInstrument[]>([])
@@ -294,16 +294,16 @@ export function WatchlistPage() {
     await reloadItems()
   }
 
-  function groupItemsOf(group: WatchGroup) {
-    return items.filter(group.match)
-  }
-
-  async function dropWithinGroup(group: WatchGroup, targetId: number) {
+  async function dropOn(targetId: number) {
     const dragged = dragging
     setDragging(null)
     if (dragged == null || dragged === targetId) return
-    const groupItems = groupItemsOf(group)
-    const ids = groupItems.map((item) => item.id)
+    const target = items.find((item) => item.id === targetId)
+    if (!target) return
+    const group = GROUPS.find((entry) => entry.match(target))
+    const scope =
+      view === 'grouped' && group ? visible.filter(group.match) : visible
+    const ids = scope.map((item) => item.id)
     const from = ids.indexOf(dragged)
     const to = ids.indexOf(targetId)
     if (from < 0 || to < 0) return
@@ -320,7 +320,8 @@ export function WatchlistPage() {
     setItems(next)
 
     try {
-      const payload = await api.reorderWatchlist(group.kind, ids)
+      const kind = view === 'grouped' && group ? group.kind : 'all'
+      const payload = await api.reorderWatchlist(kind, ids)
       setItems(payload.items)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : t('common.unknownError'))
@@ -328,36 +329,34 @@ export function WatchlistPage() {
     }
   }
 
-  function renderCard(item: WatchlistItem, draggingEnabled = false) {
+  function renderCard(item: WatchlistItem) {
     return (
       <article
         className={`glass-panel q-card ${dragging === item.id ? 'is-dragging' : ''}`}
         key={item.id}
         data-testid="watch-card"
-        draggable={draggingEnabled}
-        onDragStart={() => setDragging(item.id)}
-        onDragEnd={() => setDragging(null)}
-        onDragOver={(event) => {
-          if (draggingEnabled) event.preventDefault()
-        }}
+        onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => {
           event.preventDefault()
-          if (!draggingEnabled) return
-          const group = GROUPS.find((entry) => entry.match(item))
-          if (group) void dropWithinGroup(group, item.id)
+          void dropOn(item.id)
         }}
       >
-        {draggingEnabled ? (
-          <span className="q-drag" aria-hidden="true">
-            <GripVertical size={13} />
-          </span>
-        ) : null}
-        <div className="q-top">
+        <div
+          className="q-top"
+          draggable
+          onDragStart={() => setDragging(item.id)}
+          onDragEnd={() => setDragging(null)}
+        >
           <div className="who">
             <strong>{item.name}</strong>
             <small>{item.symbol}</small>
           </div>
-          <span className={tagClass(item)}>{t(tagLabelKey(item))}</span>
+          <span className="q-tag-row">
+            <span className={tagClass(item)}>{t(tagLabelKey(item))}</span>
+            <span className="q-drag" aria-hidden="true">
+              <GripVertical size={13} />
+            </span>
+          </span>
         </div>
         <div className="q-price">
           <span className="px">
@@ -549,10 +548,9 @@ export function WatchlistPage() {
                 <header className="watch-group-head">
                   <h2>{t(group.labelKey)}</h2>
                   <span>{t('watchlist.count', { count: groupItems.length })}</span>
-                  <span className="watch-group-hint">{t('watchlist.dragHint')}</span>
                 </header>
                 <div className="grid-cards">
-                  {groupItems.map((item) => renderCard(item, true))}
+                  {groupItems.map((item) => renderCard(item))}
                 </div>
               </section>
             ))}

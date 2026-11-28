@@ -19,11 +19,11 @@ def instrument_dict(instrument: Instrument) -> dict:
 def watchlist_dict(item: WatchlistItem) -> dict:
     """序列化自选项，并把标的身份字段展开到同一层级。"""
     return {
+        **instrument_dict(item.instrument),
         "id": item.id,
         "instrument_id": item.instrument_id,
         "kind": item.kind,
         "sort_order": item.sort_order,
-        **instrument_dict(item.instrument),
     }
 
 

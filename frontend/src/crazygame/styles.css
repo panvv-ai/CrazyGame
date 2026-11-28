@@ -3166,22 +3166,26 @@ strong {
   font-size: 0.72rem;
   color: var(--color-faint);
 }
-.watch-group-head .watch-group-hint {
-  margin-left: auto;
-}
 .q-card {
   position: relative;
 }
 .q-card.is-dragging {
   opacity: 0.5;
 }
-.q-drag {
-  position: absolute;
-  top: 0.55rem;
-  right: 0.55rem;
-  display: inline-flex;
-  color: var(--color-faint);
+.q-top[draggable='true'] {
   cursor: grab;
+  user-select: none;
+}
+.q-tag-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: none;
+}
+.q-drag {
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-faint);
 }
 .confirm-dialog {
   width: min(24rem, calc(100vw - 2rem));

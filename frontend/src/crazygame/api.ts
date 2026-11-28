@@ -80,7 +80,7 @@ export const api = {
     }),
   removeWatchlist: (id: number) =>
     request<{ ok: boolean }>(`/watchlist/${id}`, { method: 'DELETE' }),
-  reorderWatchlist: (kind: WatchlistKind, itemIds: number[]) =>
+  reorderWatchlist: (kind: WatchlistKind | 'all', itemIds: number[]) =>
     request<{ items: WatchlistItem[] }>('/watchlist/order', {
       method: 'PUT',
       body: JSON.stringify({ kind, item_ids: itemIds }),

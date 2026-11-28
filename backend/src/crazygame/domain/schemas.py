@@ -25,16 +25,16 @@ class WatchlistCreate(BaseModel):
 
 
 class WatchlistOrder(BaseModel):
-    """自选卡片排序请求，只调整指定类型中的卡片顺序。"""
+    """自选卡片排序请求：按类型调整，或用 all 调整混合视图。"""
 
     kind: str
     item_ids: list[int] = Field(min_length=1)
 
     @model_validator(mode="after")
     def validate_values(self):
-        """确保请求不会把股票和基金自选混在同一次排序操作中。"""
-        if self.kind not in {"stock", "fund"}:
-            raise ValueError("watchlist kind must be stock or fund")
+        """限定排序范围；all 表示多类型混合排序。"""
+        if self.kind not in {"stock", "fund", "all"}:
+            raise ValueError("watchlist kind must be stock, fund, or all")
         if len(self.item_ids) != len(set(self.item_ids)):
             raise ValueError("watchlist item ids must be unique")
         return self

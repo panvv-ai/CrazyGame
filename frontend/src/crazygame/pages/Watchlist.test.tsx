@@ -163,14 +163,28 @@ describe('WatchlistPage', () => {
     })
   })
 
-  it('groups the cards by market on demand', async () => {
+  it('groups the cards by market by default', async () => {
     const { container } = renderPage()
-
-    fireEvent.click(await screen.findByTestId('view-grouped'))
 
     await waitFor(() => {
       expect(container.querySelectorAll('.watch-group')).toHaveLength(3)
     })
     expect(screen.getAllByTestId('watch-card')).toHaveLength(3)
+  })
+
+  it('reorders the mixed view across markets', async () => {
+    const { container } = renderPage()
+    fireEvent.click(await screen.findByTestId('view-mixed'))
+
+    const cards = screen.getAllByTestId('watch-card')
+    const header = cards[0].querySelector('.q-top') as Element
+    fireEvent.dragStart(header)
+    fireEvent.dragOver(cards[2])
+    fireEvent.drop(cards[2])
+
+    await waitFor(() => {
+      expect(api.reorderWatchlist).toHaveBeenCalledWith('all', [2, 3, 1])
+    })
+    expect(container.querySelectorAll('.watch-group')).toHaveLength(0)
   })
 })
