@@ -29,6 +29,7 @@ export interface CrazyGameNativeBridge {
   notify(title: string, body: string): void
   sendNotification(channelJson: string, title: string, body: string): string
   requestNotificationPermission(): void
+  pickAlbumImage?: (id: string) => void
   scheduleAlerts(enabled: boolean, intervalMinutes: number): void
   exportState(value: string, password: string): string
   importState(value: string, password: string): string
@@ -127,6 +128,46 @@ export function cancelNativeRequest(id: string) {
   nativeBridge()?.cancelRequest(id)
   pending.delete(id)
   pendingAi.delete(id)
+}
+
+export interface NativePickedImage {
+  granted: boolean
+  cancelled?: boolean
+  image?: { data: string; name: string; type: string }
+}
+
+export function nativePickImage(): Promise<NativePickedImage> {
+  const bridge = nativeBridge()
+  const pick = bridge?.pickAlbumImage
+  if (!bridge || !pick) return Promise.resolve({ granted: false })
+  const id = `album-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  return new Promise((resolve) => {
+    pending.set(id, {
+      resolve: (value) => {
+        if (value.status === 1 && value.body) {
+          try {
+            const image = JSON.parse(value.body) as {
+              data: string
+              name: string
+              type: string
+            }
+            resolve({ granted: true, image })
+            return
+          } catch {
+            // Fall through to the generic result.
+          }
+        }
+        resolve({ granted: value.status !== 0, cancelled: value.status === 2 })
+      },
+      reject: () => resolve({ granted: false }),
+    })
+    try {
+      pick.call(bridge, id)
+    } catch {
+      pending.delete(id)
+      resolve({ granted: false })
+    }
+  })
 }
 
 export function nativeAiStream(

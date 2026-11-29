@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -16,6 +17,8 @@ import javax.crypto.spec.GCMParameterSpec
 class CrazyGameStore(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DATABASE_NAME, null, DATABASE_VERSION) {
 
+    private val backupFile = File(context.applicationContext.filesDir, BACKUP_FILE)
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     }
@@ -24,6 +27,26 @@ class CrazyGameStore(context: Context) :
 
     @Synchronized
     fun readState(): String {
+        val encrypted = runCatching { readEncrypted() }.getOrNull().orEmpty()
+        if (encrypted.isNotEmpty()) {
+            val decrypted = runCatching { Crypto.decrypt(encrypted) }.getOrNull()
+            if (!decrypted.isNullOrEmpty()) return decrypted
+        }
+        val restored = runCatching { readBackup() }.getOrNull().orEmpty()
+        if (restored.isNotEmpty()) {
+            runCatching { writeEncrypted(Crypto.encrypt(restored)) }
+        }
+        return restored
+    }
+
+    @Synchronized
+    fun writeState(value: String) {
+        val encrypted = Crypto.encrypt(value)
+        writeEncrypted(encrypted)
+        runCatching { writeBackup(encrypted) }
+    }
+
+    private fun readEncrypted(): String {
         readableDatabase.query(
             "kv",
             arrayOf("value"),
@@ -34,13 +57,11 @@ class CrazyGameStore(context: Context) :
             null
         ).use { cursor ->
             if (!cursor.moveToFirst()) return ""
-            return Crypto.decrypt(cursor.getString(0))
+            return cursor.getString(0)
         }
     }
 
-    @Synchronized
-    fun writeState(value: String) {
-        val encrypted = Crypto.encrypt(value)
+    private fun writeEncrypted(encrypted: String) {
         writableDatabase.insertWithOnConflict(
             "kv",
             null,
@@ -52,10 +73,27 @@ class CrazyGameStore(context: Context) :
         )
     }
 
+    private fun readBackup(): String {
+        if (!backupFile.isFile) return ""
+        val encrypted = backupFile.readText()
+        if (encrypted.isBlank()) return ""
+        return Crypto.decrypt(encrypted)
+    }
+
+    private fun writeBackup(encrypted: String) {
+        val temp = File(backupFile.parentFile, "$BACKUP_FILE.tmp")
+        temp.writeText(encrypted)
+        if (!temp.renameTo(backupFile)) {
+            backupFile.writeText(encrypted)
+            temp.delete()
+        }
+    }
+
     companion object {
         private const val DATABASE_NAME = "crazygame.db"
         private const val DATABASE_VERSION = 1
         private const val STATE_KEY = "mobile_state"
+        private const val BACKUP_FILE = "crazygame-state.bak"
     }
 }
 

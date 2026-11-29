@@ -25,6 +25,7 @@ import type {
   WatchlistItem,
   WatchlistKind,
 } from '../../../src/crazygame/types'
+import { isNativeCrazyGame, nativePickImage } from '../../../src/crazygame/native'
 import {
   EmptyState,
   MarketTag,
@@ -236,6 +237,25 @@ export function Watchlist({
     }
   }
 
+  async function pickImage() {
+    if (isNativeCrazyGame()) {
+      const result = await nativePickImage()
+      if (!result.granted) {
+        notify(t('mobile.albumPermissionDenied'))
+        return
+      }
+      if (!result.image) return
+      const binary = atob(result.image.data)
+      const bytes = new Uint8Array(binary.length)
+      for (let index = 0; index < binary.length; index += 1) {
+        bytes[index] = binary.charCodeAt(index)
+      }
+      await recognize(new File([bytes], result.image.name, { type: result.image.type }))
+      return
+    }
+    fileRef.current?.click()
+  }
+
   async function recognize(file: File) {
     setRecognizing(true)
     setError('')
@@ -344,7 +364,7 @@ export function Watchlist({
             <button
               type="button"
               className="scan-btn"
-              onClick={() => fileRef.current?.click()}
+              onClick={() => void pickImage()}
               aria-label={t('watchlist.recognize')}
               disabled={recognizing}
             >

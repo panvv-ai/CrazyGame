@@ -1,11 +1,14 @@
 package ai.panvv.crazygame
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.webkit.ValueCallback
@@ -28,6 +31,8 @@ class MainActivity : Activity() {
     private lateinit var webView: WebView
     private lateinit var store: CrazyGameStore
     private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private var albumPermissionCallback: ((Boolean) -> Unit)? = null
+    private var imagePickCallback: ((Uri?) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -106,7 +111,7 @@ class MainActivity : Activity() {
     }
 
     override fun onBackPressed() {
-        handleBack()
+        if (Build.VERSION.SDK_INT < 33) handleBack()
     }
 
     private fun handleBack() {
@@ -127,6 +132,12 @@ class MainActivity : Activity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == IMAGE_PICK_REQUEST) {
+            val callback = imagePickCallback
+            imagePickCallback = null
+            callback?.invoke(if (resultCode == RESULT_OK) data?.data else null)
+            return
+        }
         if (requestCode != FILE_CHOOSER_REQUEST) {
             super.onActivityResult(requestCode, resultCode, data)
             return
@@ -140,6 +151,64 @@ class MainActivity : Activity() {
                 null
             }
         )
+    }
+
+    fun pickImage(callback: (Uri?) -> Unit) {
+        imagePickCallback = callback
+        val intent = if (Build.VERSION.SDK_INT >= 33) {
+            Intent(MediaStore.ACTION_PICK_IMAGES).apply { type = "image/*" }
+        } else {
+            Intent(Intent.ACTION_GET_CONTENT).apply {
+                type = "image/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+            }
+        }
+        try {
+            startActivityForResult(intent, IMAGE_PICK_REQUEST)
+        } catch (_: Exception) {
+            imagePickCallback = null
+            callback(null)
+        }
+    }
+
+    fun requestAlbumAccess(callback: (Boolean) -> Unit) {
+        val permission = if (Build.VERSION.SDK_INT >= 33) {
+            Manifest.permission.READ_MEDIA_IMAGES
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        if (hasAlbumAccess(permission)) {
+            callback(true)
+            return
+        }
+        albumPermissionCallback = callback
+        requestPermissions(arrayOf(permission), ALBUM_PERMISSION_REQUEST)
+    }
+
+    private fun hasAlbumAccess(permission: String): Boolean {
+        if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+            return true
+        }
+        return Build.VERSION.SDK_INT >= 34 &&
+            checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        if (requestCode == ALBUM_PERMISSION_REQUEST) {
+            val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED ||
+                (Build.VERSION.SDK_INT >= 34 &&
+                    checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) ==
+                    PackageManager.PERMISSION_GRANTED)
+            albumPermissionCallback?.invoke(granted)
+            albumPermissionCallback = null
+            return
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     fun exportData(value: String, password: String): String {
@@ -199,5 +268,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val FILE_CHOOSER_REQUEST = 81
+        private const val ALBUM_PERMISSION_REQUEST = 82
+        private const val IMAGE_PICK_REQUEST = 83
     }
 }

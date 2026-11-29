@@ -6,9 +6,13 @@
   `frontend/mobile`, built with `pnpm build:android`; the PC Web UI is unchanged.
 - The mobile frontend talks to `window.CrazyGameNative`, a local JavaScript bridge.
 - Business state is stored in an encrypted SQLite value protected by an
-  Android Keystore AES-GCM key. The mobile data layer covers watchlist,
-  portfolios, trades, overview, alert rules, inbox and portfolio reports; it is
-  independent from the PC database.
+  Android Keystore AES-GCM key, with an encrypted backup copy in app storage so
+  a corrupt row does not start the app empty. Normal in-place APK updates keep
+  this data; uninstalling or changing the signing key clears it. The mobile data
+  layer covers watchlist, portfolios, trades, overview, alert rules, inbox and
+  portfolio reports; it is independent from the PC database.
+- Screenshot recognition asks for photo access the first time and then opens the
+  system photo picker natively; denying the permission blocks recognition.
 - Market, news, AI, Feishu, and Aliyun SMS requests go directly from the device
   to their configured public providers. There is no CrazyGame cloud service.
 - WorkManager checks local alerts approximately every 15 minutes, writes alert

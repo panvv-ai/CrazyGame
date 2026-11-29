@@ -6,6 +6,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.OpenableColumns
+import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.core.app.NotificationCompat
@@ -49,6 +51,59 @@ class NativeBridge(
         store.writeState(value)
         true
     }.getOrDefault(false)
+
+    @JavascriptInterface
+    fun pickAlbumImage(id: String) {
+        activity.requestAlbumAccess { granted ->
+            if (!granted) {
+                resolveRequest(
+                    id,
+                    JSONObject().put("status", 0).put("body", "").toString()
+                )
+                return@requestAlbumAccess
+            }
+            activity.pickImage { uri ->
+                if (uri == null) {
+                    resolveRequest(
+                        id,
+                        JSONObject().put("status", 2).put("body", "").toString()
+                    )
+                    return@pickImage
+                }
+                executor.execute {
+                    val result = runCatching {
+                        val resolver = activity.contentResolver
+                        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                            ?: throw IllegalStateException("image_empty")
+                        val name = resolver.query(
+                            uri,
+                            arrayOf(OpenableColumns.DISPLAY_NAME),
+                            null,
+                            null,
+                            null
+                        )?.use { cursor ->
+                            if (cursor.moveToFirst()) cursor.getString(0) else null
+                        } ?: "screenshot"
+                        val type = resolver.getType(uri) ?: "image/*"
+                        JSONObject()
+                            .put("status", 1)
+                            .put(
+                                "body",
+                                JSONObject()
+                                    .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                                    .put("name", name)
+                                    .put("type", type)
+                                    .toString()
+                            )
+                            .toString()
+                    }.getOrElse {
+                        JSONObject().put("status", 3).put("body", "").toString()
+                    }
+                    resolveRequest(id, result)
+                }
+            }
+        }
+    }
 
     @JavascriptInterface
     fun request(

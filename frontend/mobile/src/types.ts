@@ -13,6 +13,7 @@ export type AlertTab = 'targets' | 'subscriptions' | 'messages'
 export type Route =
   | { view: 'portfolioDetail'; id: number }
   | { view: 'settings' }
+  | { view: 'aiSettings' }
 
 export interface DetailInstrument {
   instrument_id: number

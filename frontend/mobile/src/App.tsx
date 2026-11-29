@@ -10,6 +10,7 @@ import type { AppSettings } from '../../src/crazygame/types'
 import { TabBar } from './components/TabBar'
 import { MobileContext } from './context'
 import { AI } from './pages/AI'
+import { AISettingsPage } from './pages/AISettings'
 import { Alerts } from './pages/Alerts'
 import { Overview } from './pages/Overview'
 import { PortfolioDetail } from './pages/PortfolioDetail'
@@ -152,7 +153,7 @@ export default function App() {
   const view: Route | { view: Tab } = stack.length
     ? stack[stack.length - 1]
     : { view: tab }
-  const isSettings = view.view === 'settings'
+  const isSettings = view.view === 'settings' || view.view === 'aiSettings'
   const isAI = view.view === 'ai'
   const scrollClass = `app-scroll${isAI ? ' is-fixed' : ''}${isSettings ? ' no-tabbar' : ''}`
 
@@ -172,7 +173,9 @@ export default function App() {
       />
     )
   } else if (view.view === 'settings') {
-    page = <Settings onBack={pop} />
+    page = <Settings onBack={pop} onOpenAI={() => push({ view: 'aiSettings' })} />
+  } else if (view.view === 'aiSettings') {
+    page = <AISettingsPage onBack={pop} />
   } else if (view.view === 'overview') {
     page = (
       <Overview
