@@ -136,6 +136,7 @@ function PortfolioCard({
         window.setTimeout(() => {
           suppressClickRef.current = false
         }, 120)
+        onDragEnd()
       }}
     >
       <button
@@ -197,6 +198,11 @@ export function Portfolios({
   const { refreshKey } = useMobile()
   const [items, setItems] = useState<PortfolioSummary[]>([])
   const [loading, setLoading] = useState(true)
+  const itemsRef = useRef<PortfolioSummary[]>([])
+
+  useEffect(() => {
+    itemsRef.current = items
+  }, [items])
 
   useEffect(() => {
     let active = true
@@ -218,8 +224,12 @@ export function Portfolios({
 
   function reorder(next: PortfolioSummary[]) {
     setItems(next)
+    itemsRef.current = next
+  }
+
+  function commitOrder() {
     api
-      .reorderPortfolios(next.map((item) => item.id))
+      .reorderPortfolios(itemsRef.current.map((item) => item.id))
       .then((payload) => setItems(payload.items))
       .catch(() => undefined)
   }
@@ -264,6 +274,7 @@ export function Portfolios({
                   key={portfolio.id}
                   portfolio={portfolio}
                   onOpen={() => onOpenPortfolio(portfolio.id)}
+                  onDragEnd={commitOrder}
                 />
               ))}
             </Reorder.Group>
