@@ -32,6 +32,7 @@ pnpm-debug.log*
 
 # Android
 .gradle/
+.kotlin/
 local.properties
 *.jks
 *.keystore
