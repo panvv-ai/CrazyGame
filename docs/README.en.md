@@ -46,7 +46,7 @@ Portfolios are the core of the product. One portfolio is one simulated holding: 
 - **A structured report**: trend, score, support and resistance, risks, catalysts, position guidance, and an action checklist — shown together with quote timing and data-quality notes.
 - **Conversations see your cost basis**: quotes, positions, and costs travel with the question, so "where is the risk in this portfolio?" gets an answer about your actual book.
 - **News and hotspots can inform the answer**: when available, the server adds public news and announcement search results, with timestamps and stated limitations.
-- **Streaming and session history**: answers appear as they are generated, recent sessions can be revisited, and diagnosis reports also land in the inbox.
+- **Streaming and session history**: answers appear as they are generated and recent sessions can be revisited; on Android, diagnosis reports also land in the inbox.
 - **Without an LLM**: the AI page says what needs configuring and what the feature can do, and every credential stays local.
 
 ### Overview
