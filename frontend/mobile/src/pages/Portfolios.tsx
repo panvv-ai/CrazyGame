@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Plus, Settings } from 'lucide-react'
+import { Reorder, useDragControls } from 'motion/react'
 
 import { api } from '../../../src/crazygame/api'
 import {
@@ -16,6 +17,173 @@ import {
 } from '../components/ui'
 import { useMobile } from '../context'
 
+const LONG_PRESS_MS = 240
+
+function PortfolioCard({
+  portfolio,
+  onOpen,
+  onDragEnd,
+}: {
+  portfolio: PortfolioSummary
+  onOpen: () => void
+  onDragEnd: () => void
+}) {
+  const { t } = useTranslation()
+  const controls = useDragControls()
+  const timerRef = useRef<number | null>(null)
+  const originRef = useRef<{ x: number; y: number } | null>(null)
+  const suppressClickRef = useRef(false)
+  const unblockScrollRef = useRef<(() => void) | null>(null)
+  const [pressing, setPressing] = useState(false)
+  const [grabbed, setGrabbed] = useState(false)
+
+  function unblockScroll() {
+    unblockScrollRef.current?.()
+    unblockScrollRef.current = null
+  }
+
+  function blockScroll() {
+    if (unblockScrollRef.current) return
+    const prevent = (event: TouchEvent) => {
+      if (event.cancelable) event.preventDefault()
+    }
+    document.addEventListener('touchmove', prevent, { passive: false })
+    unblockScrollRef.current = () => {
+      document.removeEventListener('touchmove', prevent)
+    }
+  }
+
+  useEffect(
+    () => () => {
+      if (timerRef.current) window.clearTimeout(timerRef.current)
+      unblockScroll()
+    },
+    []
+  )
+
+  function cancelPress() {
+    if (timerRef.current) {
+      window.clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+    originRef.current = null
+    setPressing(false)
+  }
+
+  function handlePointerDown(event: React.PointerEvent) {
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    cancelPress()
+    originRef.current = { x: event.clientX, y: event.clientY }
+    setPressing(true)
+    const originEvent = event
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null
+      setPressing(false)
+      setGrabbed(true)
+      suppressClickRef.current = true
+      blockScroll()
+      if (typeof navigator.vibrate === 'function') navigator.vibrate(12)
+      controls.start(originEvent)
+      const finish = () => {
+        unblockScroll()
+        setGrabbed(false)
+        window.setTimeout(() => {
+          suppressClickRef.current = false
+        }, 120)
+        window.removeEventListener('pointerup', finish)
+        window.removeEventListener('pointercancel', finish)
+      }
+      window.addEventListener('pointerup', finish)
+      window.addEventListener('pointercancel', finish)
+    }, LONG_PRESS_MS)
+  }
+
+  function handlePointerMove(event: React.PointerEvent) {
+    const origin = originRef.current
+    if (!origin) return
+    if (
+      Math.abs(event.clientX - origin.x) > 8 ||
+      Math.abs(event.clientY - origin.y) > 8
+    ) {
+      cancelPress()
+    }
+  }
+
+  function releasePress() {
+    cancelPress()
+    unblockScroll()
+    setGrabbed(false)
+    if (suppressClickRef.current) {
+      window.setTimeout(() => {
+        suppressClickRef.current = false
+      }, 120)
+    }
+  }
+
+  return (
+    <Reorder.Item
+      value={portfolio}
+      as="div"
+      className="pf-reorder-item"
+      dragListener={false}
+      dragControls={controls}
+      whileDrag={{ scale: 1.01, zIndex: 5 }}
+      onDragEnd={() => {
+        unblockScroll()
+        setGrabbed(false)
+        setPressing(false)
+        suppressClickRef.current = true
+        window.setTimeout(() => {
+          suppressClickRef.current = false
+        }, 120)
+      }}
+    >
+      <button
+        type="button"
+        className={`pf-card-row${pressing ? ' is-pressing' : ''}${
+          grabbed ? ' is-grabbed' : ''
+        }`}
+        onClick={() => {
+          if (suppressClickRef.current) return
+          onOpen()
+        }}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={releasePress}
+        onPointerCancel={releasePress}
+        onPointerLeave={cancelPress}
+        onContextMenu={(event) => event.preventDefault()}
+      >
+        <span className="pf-card-main">
+          <span className="pf-card-title">
+            <strong>{portfolio.name}</strong>
+            <InstrumentBadge createdAt={portfolio.created_at} />
+          </span>
+          <span className="pf-card-meta">
+            <MarketTag scope={portfolio.scope} />
+            <span>
+              {portfolio.streak
+                ? `▲ ${t('overview.streakDays', { count: portfolio.streak })}`
+                : t('overview.streakNone')}
+            </span>
+          </span>
+        </span>
+        <span className="pf-card-nums">
+          <span className={`total ${changeClass(portfolio.total_pnl_pct)}`}>
+            {formatPercent(portfolio.total_pnl_pct)}
+          </span>
+          <span className="day">
+            {t('common.today')}{' '}
+            <b className={changeClass(portfolio.day_change_pct)}>
+              {formatPercent(portfolio.day_change_pct)}
+            </b>
+          </span>
+        </span>
+      </button>
+    </Reorder.Item>
+  )
+}
+
 export function Portfolios({
   onOpenPortfolio,
   onNewPortfolio,
@@ -29,19 +197,6 @@ export function Portfolios({
   const { refreshKey } = useMobile()
   const [items, setItems] = useState<PortfolioSummary[]>([])
   const [loading, setLoading] = useState(true)
-  const [draggingId, setDraggingId] = useState<number | null>(null)
-  const itemsRef = useRef<PortfolioSummary[]>([])
-  const draggingRef = useRef<number | null>(null)
-  const suppressClickRef = useRef(false)
-  const longPressRef = useRef<{
-    timer: number
-    x: number
-    y: number
-  } | null>(null)
-
-  useEffect(() => {
-    itemsRef.current = items
-  }, [items])
 
   useEffect(() => {
     let active = true
@@ -61,74 +216,12 @@ export function Portfolios({
     }
   }, [refreshKey])
 
-  function cancelLongPress() {
-    const pending = longPressRef.current
-    if (pending) {
-      window.clearTimeout(pending.timer)
-      longPressRef.current = null
-    }
-  }
-
-  function beginDrag(id: number) {
-    draggingRef.current = id
-    setDraggingId(id)
-    const onMove = (moveEvent: PointerEvent) => {
-      moveEvent.preventDefault()
-      const target = document
-        .elementFromPoint(moveEvent.clientX, moveEvent.clientY)
-        ?.closest('[data-portfolio-row]') as HTMLElement | null
-      if (!target) return
-      const targetId = Number(target.dataset.portfolioRow)
-      if (!targetId || targetId === draggingRef.current) return
-      setItems((current) => {
-        const sourceIndex = current.findIndex((item) => item.id === draggingRef.current)
-        const targetIndex = current.findIndex((item) => item.id === targetId)
-        if (sourceIndex < 0 || targetIndex < 0) return current
-        const next = [...current]
-        const [moved] = next.splice(sourceIndex, 1)
-        next.splice(targetIndex, 0, moved)
-        itemsRef.current = next
-        return next
-      })
-    }
-    const onUp = () => {
-      draggingRef.current = null
-      setDraggingId(null)
-      suppressClickRef.current = true
-      window.setTimeout(() => {
-        suppressClickRef.current = false
-      }, 80)
-      document.removeEventListener('pointermove', onMove)
-      document.removeEventListener('pointerup', onUp)
-      const ids = itemsRef.current.map((item) => item.id)
-      api
-        .reorderPortfolios(ids)
-        .then((payload) => setItems(payload.items))
-        .catch(() => undefined)
-    }
-    document.addEventListener('pointermove', onMove, { passive: false })
-    document.addEventListener('pointerup', onUp, { once: true })
-  }
-
-  function onCardPointerDown(event: React.PointerEvent, id: number) {
-    if (event.pointerType === 'mouse' && event.button !== 0) return
-    cancelLongPress()
-    const x = event.clientX
-    const y = event.clientY
-    const timer = window.setTimeout(() => {
-      longPressRef.current = null
-      if (typeof navigator.vibrate === 'function') navigator.vibrate(12)
-      beginDrag(id)
-    }, 420)
-    longPressRef.current = { timer, x, y }
-  }
-
-  function onCardPointerMove(event: React.PointerEvent) {
-    const pending = longPressRef.current
-    if (!pending) return
-    if (Math.abs(event.clientX - pending.x) > 8 || Math.abs(event.clientY - pending.y) > 8) {
-      cancelLongPress()
-    }
+  function reorder(next: PortfolioSummary[]) {
+    setItems(next)
+    api
+      .reorderPortfolios(next.map((item) => item.id))
+      .then((payload) => setItems(payload.items))
+      .catch(() => undefined)
   }
 
   return (
@@ -159,50 +252,21 @@ export function Portfolios({
           {loading ? (
             <p className="loading-line">{t('common.loading')}</p>
           ) : items.length ? (
-            items.map((portfolio) => (
-              <button
-                type="button"
-                key={portfolio.id}
-                data-portfolio-row={portfolio.id}
-                className={`pf-card-row${draggingId === portfolio.id ? ' is-dragging' : ''}`}
-                onClick={() => {
-                  if (suppressClickRef.current) return
-                  onOpenPortfolio(portfolio.id)
-                }}
-                onPointerDown={(event) => onCardPointerDown(event, portfolio.id)}
-                onPointerMove={onCardPointerMove}
-                onPointerUp={cancelLongPress}
-                onPointerCancel={cancelLongPress}
-                onPointerLeave={cancelLongPress}
-                onContextMenu={(event) => event.preventDefault()}
-              >
-                <span className="pf-card-main">
-                  <span className="pf-card-title">
-                    <strong>{portfolio.name}</strong>
-                    <InstrumentBadge createdAt={portfolio.created_at} />
-                  </span>
-                  <span className="pf-card-meta">
-                    <MarketTag scope={portfolio.scope} />
-                    <span>
-                      {portfolio.streak
-                        ? `▲ ${t('overview.streakDays', { count: portfolio.streak })}`
-                        : t('overview.streakNone')}
-                    </span>
-                  </span>
-                </span>
-                <span className="pf-card-nums">
-                  <span className={`total ${changeClass(portfolio.total_pnl_pct)}`}>
-                    {formatPercent(portfolio.total_pnl_pct)}
-                  </span>
-                  <span className="day">
-                    {t('common.today')}{' '}
-                    <b className={changeClass(portfolio.day_change_pct)}>
-                      {formatPercent(portfolio.day_change_pct)}
-                    </b>
-                  </span>
-                </span>
-              </button>
-            ))
+            <Reorder.Group
+              as="div"
+              axis="y"
+              className="pf-list"
+              values={items}
+              onReorder={reorder}
+            >
+              {items.map((portfolio) => (
+                <PortfolioCard
+                  key={portfolio.id}
+                  portfolio={portfolio}
+                  onOpen={() => onOpenPortfolio(portfolio.id)}
+                />
+              ))}
+            </Reorder.Group>
           ) : (
             <EmptyState
               title={t('portfolios.empty')}

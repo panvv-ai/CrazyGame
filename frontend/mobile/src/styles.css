@@ -774,8 +774,17 @@ button:focus-visible { outline: none; }
   border: 1px solid var(--line);
   background: linear-gradient(150deg, oklch(24% 0.045 256 / .78), oklch(17% 0.034 258 / .9));
   text-align: left; width: 100%;
-  transition: background .16s, transform .14s;
+  transition: background .16s, transform .16s, border-color .16s, box-shadow .16s;
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.pf-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; }
+.pf-reorder-item { position: relative; border-radius: 18px; }
+.pf-card-row.is-pressing { transform: scale(.985); border-color: oklch(72% 0.16 268 / .28); }
+.pf-card-row.is-grabbed {
+  transform: scale(1.02);
+  border-color: oklch(72% 0.16 268 / .55);
+  background: linear-gradient(150deg, oklch(29% 0.06 262 / .92), oklch(19% 0.045 260 / .96));
+  box-shadow: 0 18px 44px oklch(4% 0.02 260 / .6);
 }
 .pf-card-row + .pf-card-row { margin-top: 8px; }
 .pf-card-row:active { transform: scale(.99); }

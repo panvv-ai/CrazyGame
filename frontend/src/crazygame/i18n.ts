@@ -58,7 +58,7 @@ const zh = {
   },
   overview: {
     greeting: '只关注你真正认可的',
-    subtitle: '随心所欲设计多种持仓风格！',
+    subtitle: '所有组合的今日表现，一屏看清赚了多少、谁在领跑。',
     holdingsTab: '持仓',
     groupsTab: '组合',
     myHoldings: '我的持仓',
@@ -111,7 +111,7 @@ const zh = {
   },
   portfolios: {
     title: '组合',
-    subtitle: '像搭积木一样设计持仓风格，每天的盈亏都按真实行情算给你看。',
+    subtitle: '随心所欲设计多种持仓风格！',
     subscribe: '订阅日报',
     trade: '调仓',
     buy: '买入',
@@ -811,7 +811,7 @@ const en = {
   },
   portfolios: {
     title: 'Portfolios',
-    subtitle: 'Build a holding style block by block; every day’s P&L is priced from real quotes.',
+    subtitle: 'Design any allocation style you like.',
     subscribe: 'Daily report',
     trade: 'Trade',
     buy: 'Buy',

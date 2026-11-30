@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build a signed Android release APK, keep a local copy and publish it to
-# GitHub Releases.
+# Build a signed Android release APK and AAB, keep only the latest copies and
+# publish the APK to GitHub Releases.
 #
 # Usage: ./release-android.sh <version>   e.g. ./release-android.sh 1.2.0
 set -euo pipefail
@@ -21,6 +21,7 @@ fi
 TAG="mobile-v$VERSION"
 DIST="android/build/dist"
 APP="android/app/build/outputs/apk/release/app-release.apk"
+BUNDLE="android/app/build/outputs/bundle/release/app-release.aab"
 
 step() { printf '\n==> %s\n' "$1"; }
 
@@ -55,16 +56,27 @@ fi
 export ANDROID_HOME="${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}"
 export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
 
-step "Build signed release APK"
-(cd android && ./gradlew :app:assembleRelease)
+step "Build signed release APK and AAB"
+(cd android && ./gradlew :app:assembleRelease :app:bundleRelease)
 
-step "Keep a local copy in $DIST"
+step "Keep only the latest build in $DIST"
 mkdir -p "$DIST"
+find "$DIST" -maxdepth 1 -type f \
+  \( -name 'CrazyGame-v*.apk' -o -name 'CrazyGame-v*.apk.sha256' \
+     -o -name 'CrazyGame-v*.aab' -o -name 'CrazyGame-v*.aab.sha256' \) \
+  -delete
 APK="$DIST/CrazyGame-v$VERSION.apk"
+AAB="$DIST/CrazyGame-v$VERSION.aab"
 CHECKSUM="$APK.sha256"
 cp "$APP" "$APK"
-(cd "$DIST" && shasum -a 256 "CrazyGame-v$VERSION.apk" > "CrazyGame-v$VERSION.apk.sha256")
+cp "$BUNDLE" "$AAB"
+(
+  cd "$DIST"
+  shasum -a 256 "CrazyGame-v$VERSION.apk" > "CrazyGame-v$VERSION.apk.sha256"
+  shasum -a 256 "CrazyGame-v$VERSION.aab" > "CrazyGame-v$VERSION.aab.sha256"
+)
 echo "$APK"
+echo "$AAB"
 
 step "Commit and push the release"
 git add -A
