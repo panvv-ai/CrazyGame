@@ -45,6 +45,15 @@ android/app/src/main/assets/web/
 docs/superpowers/
 .superpowers/
 
+# docs 只发布英文 README 与截图
+docs/*
+!docs/README.en.md
+!docs/images/
+!docs/images/**
+
+# GitHub 配置只保留在本地
+.github/
+
 # 本地部署脚本（不追踪）
 deploy.sh
 

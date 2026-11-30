@@ -1,11 +1,12 @@
 # CrazyGame
 
-**A local-first simulated-portfolio and AI review tool for the web.**
+**A local-first simulated-portfolio and AI review tool for web and Android.**
 
 <p align="center">
   <img alt="Python 3.11" src="https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white">
   <img alt="Node.js 22+" src="https://img.shields.io/badge/Node.js-22%2B-339933?logo=node.js&logoColor=white">
   <img alt="React 18" src="https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=white">
+  <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white">
   <img alt="MIT License" src="https://img.shields.io/badge/License-MIT-yellow.svg">
 </p>
 
@@ -15,7 +16,7 @@
 
 CrazyGame turns the question "what if I had bought this stock back then?" into a simulated holding you can check every day. Record your buys and sells and it works out cost, cash, P&L and a return curve from real quotes. When you need a second opinion, hand a single instrument or a whole portfolio to AI review and get a conclusion plus an action list grounded in your actual positions.
 
-Everything stays on this machine: no account, no login, no cloud server. SQLite stores application state, and AI and notification credentials are encrypted at rest.
+Everything stays on this machine: no account, no login, no cloud server. The web app keeps application state in SQLite and encrypts AI and notification credentials at rest. The Android app keeps portfolios, trades, reports, inbox and alerts entirely on the phone, encrypted with a key managed by Android Keystore. The two platforms are independent and do not sync automatically.
 
 > [!IMPORTANT]
 > Quotes come from public web endpoints, not licensed exchange feeds. Data may be delayed, rate-limited, or changed; intraday open-end fund values are estimates, and official NAV governs returns.
@@ -23,6 +24,50 @@ Everything stays on this machine: no account, no login, no cloud server. SQLite 
 > AI-generated content is for reference only and is not investment advice.
 
 ## Features
+
+### Portfolios: turn an idea into a holding you can track
+
+Portfolios are the core of the product. One portfolio is one simulated holding: tell it when you bought, what you bought, and how much you put in, and it fills each trade at that day's close and works out cost, cash, and P&L.
+
+- **A simulated holding, not a ledger**: each buy or sell becomes a trade; quantity and moving weighted cost are derived from the ledger. Overselling is rejected, and deleting a trade first checks that the ledger still balances.
+- **A curve that matches real ownership**: the ledger is replayed day by day and returns are time-weighted, so deposits and withdrawals do not invent gains or losses.
+- **Four numbers at a glance**: market value, today's P&L, total P&L, and position size, with the caption pulled to the right on wide screens and stacked on narrow ones.
+- **Adjust several instruments in one go**: fill one entry, choose "Adjust the next instrument" to stage it, and keep going; "Confirm trade" submits everything. Closing the dialog with staged trades asks first.
+- **Add instruments on the spot**: the picker lists current holdings first, then the watchlist, then live search results — so you can buy something that is not on your watchlist yet.
+- **Amount, unit, and date**: the amount/share toggle sits inside the input, the unit follows the instrument (CNY / shares / units), and the date uses a themed calendar that refuses future dates. Leave the fill price empty to trade at the close.
+- **A daily report at 16:30**: after the A-share close, every subscribed portfolio gets a report. The data section always exists (return, ranking, streak, position size); when an LLM is configured, a position review and rebalancing suggestions are appended. Reports also land in the inbox.
+- **Many portfolios**: reorder the rail by dragging on the web, or long-press and drag on Android; edit or delete with a swipe. Each portfolio has a market tag and can be renamed, described, given a planned capital, or removed.
+
+> A portfolio holds one market only: A-shares and listed ETFs share the mainland clock, while Hong Kong, US, and open-end funds stay separate. Creating a portfolio no longer asks for a market — **the first trade sets it** — and later trades only offer instruments from the same market, so the currency stays unambiguous.
+
+### AI review: ask with your positions attached
+
+- **Context can be an instrument or a whole portfolio**: the rail or the mobile picker groups them under "Portfolios" and "Instruments". "Ask AI" on a watchlist card carries that instrument straight over.
+- **A structured report**: trend, score, support and resistance, risks, catalysts, position guidance, and an action checklist — shown together with quote timing and data-quality notes.
+- **Conversations see your cost basis**: quotes, positions, and costs travel with the question, so "where is the risk in this portfolio?" gets an answer about your actual book.
+- **News and hotspots can inform the answer**: when available, the server adds public news and announcement search results, with timestamps and stated limitations.
+- **Streaming and session history**: answers appear as they are generated, recent sessions can be revisited, and diagnosis reports also land in the inbox.
+- **Without an LLM**: the AI page says what needs configuring and what the feature can do, and every credential stays local.
+
+### Overview
+
+Overview puts the day's essentials on the first screen: the portfolio ranking (total return or today's move), the latest subscribed report's read, unread messages, and the four largest watchlist movers. On the web, the top card also shows aggregate market value, today's P&L, total P&L, invested capital, and position size; on mobile, ranking and the daily read come first. Each card fetches and fails independently.
+
+### Watchlist
+
+One box searches A-shares, Hong Kong, US stocks, listed ETFs, and open-end funds, with every result labelled by market and type. You can also pick a market screenshot from the album and let the vision model extract codes and names for confirmation before adding. Switch between mixed and grouped views, drag cards within a group, and keep the search and filters pinned while scrolling. Cards offer details, alerts, and removal; the detail modal links straight into AI review.
+
+### Alerts
+
+Price and daily-change rules check once a day, every 30 minutes, hourly, every six hours, or at a custom interval, optionally only during market hours, and deliver in-app, through Feishu, or by SMS. Portfolio report subscriptions live here too; unsubscribed portfolios get no report. The message center filters alerts, reports, and system notices, with mark-all-read and batch delete. On Android, a background worker checks rules and posts local notifications even when the app is closed.
+
+### Settings and local data
+
+Interface language (Simplified Chinese by default), the dark theme, LLM configuration and connection tests, the vision model, and delivery channels all live on one page. The LLM key and notification credentials are encrypted locally and never returned by any endpoint; the Android app additionally encrypts its whole local state with Android Keystore.
+
+## Web
+
+Open it in a desktop browser: navigation sits on the left and the current page on the right. As the window narrows, dialogs and cards reflow. The web app is the roomier place to organize portfolios, compare positions, and read full reports.
 
 <table>
   <tr>
@@ -73,43 +118,74 @@ Everything stays on this machine: no account, no login, no cloud server. SQLite 
   </tr>
 </table>
 
-### Portfolios: turn an idea into a holding you can track
+## Android
 
-Portfolios are the core of the product. One portfolio is one simulated holding: tell it when you bought, what you bought, and how much you put in, and it fills each trade at that day's close and works out cost, cash, and P&L.
+The Android client uses a dedicated mobile UI (`frontend/mobile`) rather than squeezing the web app into a phone. The five main tabs are Overview, Watchlist, Portfolios, AI review, and Alerts, with Settings behind the top-right button. Portfolios reorder with a long-press drag and edit or delete on swipe; trades support multi-leg staging, and alerts support batch actions.
 
-- **A simulated holding, not a ledger**: each buy or sell becomes a trade; quantity and moving weighted cost are derived from the ledger. Overselling is rejected, and deleting a trade first checks that the ledger still balances.
-- **A curve that matches real ownership**: the ledger is replayed day by day and returns are time-weighted, so deposits and withdrawals do not invent gains or losses.
-- **Four numbers at a glance**: market value, today's P&L, total P&L, and position size, with the caption pulled to the right on wide screens and stacked on narrow ones.
-- **Adjust several instruments in one go**: fill one entry, choose "Adjust the next instrument" to stage it, and keep going; "Confirm trade" submits everything. Closing the dialog with staged trades asks first.
-- **Add instruments on the spot**: the picker lists current holdings first, then the watchlist, then live search results — so you can buy something that is not on your watchlist yet.
-- **Amount, unit, and date**: the amount/share toggle sits inside the input, the unit follows the instrument (CNY / shares / units), and the date uses a themed calendar that refuses future dates.
-- **A daily report at 16:30**: after the A-share close, every subscribed portfolio gets a report. The data section always exists (return, ranking, streak, position size); when an LLM is configured, a position review and rebalancing suggestions are appended. Reports also land in the inbox.
-- **Many portfolios, side by side**: the rail can be dragged into order (newest first by default) and each portfolio can be renamed, described, given a planned capital, or deleted. Every card carries its market tag.
+Android keeps its data on the phone: portfolios, trades, overview data, daily reports, inbox, alert rules, and AI configuration are not uploaded and are not synced with the web app. A background worker checks alerts on schedule and prompts you at 16:30 on A-share trading days to open the daily reports; opening the app catches up on reports that have not yet been generated.
 
-> A portfolio holds one market only: A-shares and listed ETFs share the mainland clock, while Hong Kong, US, and open-end funds stay separate. Creating a portfolio no longer asks for a market — **the first trade sets it** — and later trades only offer instruments from the same market, so the currency stays unambiguous.
+<p align="center">
+  <a href="https://github.com/panvv-ai/CrazyGame/releases/download/mobile-v1.4.6/CrazyGame-v1.4.6.apk">
+    <img alt="Download Android APK v1.4.6" src="https://img.shields.io/badge/Download-Android%20APK%20v1.4.6-3DDC84?logo=android&logoColor=white">
+  </a>
+</p>
 
-### AI review: ask with your positions attached
+> **[Download CrazyGame v1.4.6 APK](https://github.com/panvv-ai/CrazyGame/releases/download/mobile-v1.4.6/CrazyGame-v1.4.6.apk)** (about 3.6 MB, Android 8.0 or later)
+>
+> Older versions and the SHA-256 checksum are on [Releases](https://github.com/panvv-ai/CrazyGame/releases).
 
-- **Context can be an instrument or a whole portfolio**: the left rail groups them under "Portfolios" and "Instruments". "Ask AI" on a watchlist card carries that instrument straight over.
-- **A structured report**: trend, score, support and resistance, risks, catalysts, position guidance, and an action checklist — shown together with quote timing and data-quality notes.
-- **Conversations see your cost basis**: quotes, positions, and costs travel with the question, so "where is the risk in this portfolio?" gets an answer about your actual book.
-- **Without an LLM**: the AI page says what needs configuring, what the feature can do, and keeps every credential local.
+<table>
+  <tr>
+    <td width="50%">
+      <img src="images/mobile-overview.jpg" alt="Android overview: ranking, daily read, and watchlist movers" width="100%">
+    </td>
+    <td width="50%">
+      <img src="images/mobile-watchlist.jpg" alt="Android watchlist: cross-market search, groups, and screenshot recognition" width="100%">
+    </td>
+  </tr>
+  <tr>
+    <td align="center">Overview: ranking, daily read, and watchlist movers</td>
+    <td align="center">Watchlist: cross-market search, groups, and screenshot recognition</td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="images/mobile-portfolio.jpg" alt="Android portfolio detail: metrics, curve, and positions" width="100%">
+    </td>
+    <td width="50%">
+      <img src="images/mobile-trade.jpg" alt="Android trade sheet: direction, amount, fill price, and staging" width="100%">
+    </td>
+  </tr>
+  <tr>
+    <td align="center">Portfolio detail: metrics, curve, and positions</td>
+    <td align="center">Trade sheet: direction, amount, fill price, and multi-leg staging</td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="images/mobile-ai.jpg" alt="Android AI review: instrument or portfolio as context" width="100%">
+    </td>
+    <td width="50%">
+      <img src="images/mobile-alerts.jpg" alt="Android alerts: rules, subscriptions, and message center" width="100%">
+    </td>
+  </tr>
+  <tr>
+    <td align="center">AI review: instrument or portfolio as context</td>
+    <td align="center">Alerts: rules, subscriptions, and message center</td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="images/mobile-settings.jpg" alt="Android settings: language, AI service, and delivery channels" width="100%">
+    </td>
+    <td width="50%">
+      <img src="images/mobile-llm.jpg" alt="Android AI service: base URL, model, and key stored on device" width="100%">
+    </td>
+  </tr>
+  <tr>
+    <td align="center">Settings: language, AI service, and delivery channels</td>
+    <td align="center">AI service: endpoint, model, and key stay on device</td>
+  </tr>
+</table>
 
-### Overview
-
-Today in five numbers: the aggregate market value, today's P&L, total P&L, invested capital, and position size — beside the portfolio ranking (total return or today's move), the latest subscribed report's read, unread messages, and the four largest watchlist movers. Each card fetches and fails independently.
-
-### Watchlist
-
-One box searches A-shares, Hong Kong, US stocks, listed ETFs, and open-end funds, with every result labelled by market and type. Switch between mixed and grouped views, drag cards within a group, and keep the search and filters pinned while scrolling. Cards offer details, alerts, and removal; the detail modal links straight into AI review.
-
-### Alerts
-
-Price and daily-change rules check once a day, every 30 minutes, hourly, or every six hours, optionally only during market hours, and deliver in-app, through Feishu, or by SMS. Portfolio report subscriptions live here too; unsubscribed portfolios get no report.
-
-### Settings
-
-Interface language (Simplified Chinese by default), LLM configuration and capability checks, the global daily-report switch, delivery channels, and the about and privacy sections all live on one page. The LLM key and notification credentials are encrypted locally and never returned by any endpoint.
+Build from source with `make android-debug` or `make android-release`; the artifact lands in `android/build/dist/CrazyGame-v<version>.apk`.
 
 ## Stack
 
@@ -119,13 +195,14 @@ Interface language (Simplified Chinese by default), LLM configuration and capabi
 | Scheduling and storage | APScheduler, SQLite, WAL |
 | Market data | Tencent, Sina, Eastmoney, Stooq |
 | Open-end funds | Eastmoney fund estimates and NAV |
-| Frontend | React 18, TypeScript, Vite, i18next |
+| Web frontend | React 18, TypeScript, Vite, i18next |
+| Mobile | Kotlin WebView, React 18, WorkManager, Android Keystore |
 | Charts | lightweight-charts |
 | AI | OpenAI-compatible Chat Completions, Tool Calls, streaming, and image input |
-| Notifications | Feishu bot and Alibaba Cloud SMS |
+| Notifications | Feishu bot, Alibaba Cloud SMS, Android local notifications |
 | Deployment | Docker Compose |
 
-## Quick start
+## Quick start (Web)
 
 ```bash
 git clone https://github.com/panvv-ai/CrazyGame.git
@@ -135,13 +212,17 @@ cd CrazyGame
 
 The script builds and starts the container. Open <http://127.0.0.1:8000> when it completes.
 
+Android needs no local backend: install the APK linked above.
+
 ## Configuration
 
-CrazyGame does not require an environment file. Language, LLM, news search, notification channels, and the report switch are configured in Settings.
+CrazyGame does not require an environment file. Language, LLM, and notification channels are configured in Settings.
 
-- Enter the provider Base URL, API Key, and model ID; leave the vision model empty to inherit the main model. Run the capability test before saving.
+- Enter the provider Base URL, API Key, and model ID; leave the vision model empty to inherit the main model. Running the connection test before saving is recommended.
 - Without an LLM, portfolio reports contain the data section only and the AI page explains what to configure.
-- The daily report switch is global: with it off, no portfolio gets a report even if subscribed. Per-portfolio subscriptions are toggled under Alerts.
+- Report delivery is per portfolio: toggle it on the portfolio detail or under Alerts; unsubscribed portfolios get no report.
+- Public news and announcement search is attached automatically when available; set `NEWS_ENABLED=false` in the runtime environment to turn it off.
+- On Android, AI settings live under Settings → AI service, and the key stays on the phone.
 
 ## Project layout
 
@@ -152,25 +233,27 @@ CrazyGame does not require an environment file. Language, LLM, news search, noti
 │   ├── requirements.txt
 │   └── src/crazygame/   # API, domain, core, providers, and services
 ├── frontend/
-│   ├── src/crazygame/   # React UI, components, i18n, and visual system
-│   └── public/
+│   ├── src/crazygame/   # Web UI, components, i18n, and visual system
+│   └── mobile/          # Android mobile UI (separate entry)
+├── android/             # Kotlin WebView shell, native bridge, and workers
 ├── marketdata/          # Reusable quote and daily-line package
-├── docs/                # Architecture, design language, and READMEs
+├── docs/                # English README and screenshots
 ├── docker-start.sh      # One-command build and deployment
 ├── compose.yaml
 ├── Dockerfile
 └── Makefile
 ```
 
-See [architecture.md](architecture.md) and [design-language.md](design-language.md) for details.
-
-## Mobile
-
-The Android app uses a dedicated mobile React UI in `frontend/mobile`, hosted by a Kotlin `WebView`. Portfolios, trades, overview, daily reports, inbox and alerts run fully offline on the device; mobile data is not synchronized with PC Web. Build with `make android-debug` or `make android-release`.
+The backend is layered as `api / domain / services`; the frontend has separate web and mobile entries. See the code in each directory for details.
 
 ## Data and privacy
 
-CrazyGame is a local, personal project with no cloud server and no remote data storage. The SQLite database, configuration, and encryption key stay on this machine; watchlists, portfolios, trades, alert rules, and settings are never uploaded. When AI or news features are used, requests go to the third-party services you configure.
+CrazyGame is a local, personal project with no cloud server and no remote data storage.
+
+- Web: the SQLite database, configuration, and encryption key stay on this machine; watchlists, portfolios, trades, alert rules, and settings are never uploaded.
+- Android: local state is encrypted with a key managed by Android Keystore before being written to SQLite, with a local backup; check your own backups before switching phones or uninstalling.
+- The two platforms do not share data and do not sync automatically.
+- When AI or news features are used, requests go to the third-party services you configure.
 
 ## Disclaimer
 
@@ -181,5 +264,3 @@ This project is for learning and research only and does not constitute investmen
 Copyright © 2026 CrazyGame contributors.
 
 Licensed under the [MIT License](../LICENSE).
-
-See [third-party notices](third-party-notices.md) for architecture and interaction references.
