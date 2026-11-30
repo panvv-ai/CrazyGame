@@ -57,8 +57,8 @@ const zh = {
     nextMonth: '下个月',
   },
   overview: {
-    greeting: '只关注你真正认可的',
-    subtitle: '所有组合的今日表现，一屏看清赚了多少、谁在领跑。',
+    greeting: '只关注你认可的',
+    subtitle: '组合随心搭，高下榜上见。',
     holdingsTab: '持仓',
     groupsTab: '组合',
     myHoldings: '我的持仓',
@@ -195,7 +195,7 @@ const zh = {
   },
   watchlist: {
     title: '自选',
-    subtitle: '一个输入框搜遍全市场，加入自选即可看行情、建提醒、放进组合。',
+    subtitle: '遍览全市场，聚焦于你关心的。',
     stocks: '股票',
     funds: 'ETF 与基金',
     addTitle: '添加自选',
@@ -288,7 +288,7 @@ const zh = {
   },
   alerts: {
     title: '提醒',
-    subtitle: '标的条件与应用内日报都在这里；需要时再选择飞书/短信推送。',
+    subtitle: '标的条件提醒、订阅推送、和日报消息都在这里。',
     create: '新建提醒',
     createHint: '条件真正满足时提醒你，不制造行情噪音',
     defaultName: '{{metric}} {{direction}} {{threshold}}',
@@ -381,7 +381,7 @@ const zh = {
   },
   ai: {
     title: 'AI 诊股',
-    subtitle: '选一只标的或一个组合，让 AI 结合行情、成本与持仓给出诊断。',
+    subtitle: '选一支组合或标的，让 AI 结合行情、成本与持仓进行诊断。',
     newChat: '新建问股',
     currentTopic: '{{name}} 诊股',
     activeContext: '当前上下文：',
@@ -758,7 +758,7 @@ const en = {
   },
   overview: {
     greeting: 'Focus on the few that matter',
-    subtitle: 'Today across every portfolio — what you made and which one is leading.',
+    subtitle: 'Build any combo you like — see how they stack up.',
     holdingsTab: 'Holdings',
     groupsTab: 'Groups',
     myHoldings: 'My holdings',
@@ -811,7 +811,7 @@ const en = {
   },
   portfolios: {
     title: 'Portfolios',
-    subtitle: 'Design any allocation style you like.',
+    subtitle: 'Design as many position styles as you want.',
     subscribe: 'Daily report',
     trade: 'Trade',
     buy: 'Buy',
@@ -895,7 +895,7 @@ const en = {
   },
   watchlist: {
     title: 'Watchlist',
-    subtitle: 'One box searches the whole market; add anything to track it, alert on it, or put it in a portfolio.',
+    subtitle: 'Scan the whole market and focus on what matters to you.',
     stocks: 'Stocks',
     funds: 'ETFs & funds',
     addTitle: 'Add to watchlist',
@@ -988,7 +988,7 @@ const en = {
   },
   alerts: {
     title: 'Alerts',
-    subtitle: 'Conditional alerts and in-app reports live here; add Feishu/SMS push only when you want it.',
+    subtitle: 'Price alerts, subscriptions, and daily reports — all in one place.',
     create: 'New alert',
     createHint: 'Notify you only when the condition really matches',
     defaultName: '{{metric}} {{direction}} {{threshold}}',
@@ -1081,7 +1081,7 @@ const en = {
   },
   ai: {
     title: 'AI review',
-    subtitle: 'Pick an instrument or a whole portfolio; AI reads your quotes, cost and positions before it answers.',
+    subtitle: 'Pick a portfolio or stock and let AI diagnose it against live prices, cost basis, and holdings.',
     newChat: 'New chat',
     currentTopic: '{{name}} review',
     activeContext: 'Current context:',
