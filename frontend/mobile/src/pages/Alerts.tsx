@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { Check, ChevronDown, Plus, Settings } from 'lucide-react'
 
@@ -34,7 +35,7 @@ export function Alerts({
   onOpenSettings: () => void
 }) {
   const { t, i18n } = useTranslation()
-  const { refreshKey, bump, openModal, notify, refreshUnread } = useMobile()
+  const { refreshKey, bump, openModal, notify, refreshUnread, scrollRef } = useMobile()
   const language = i18n.language as Language
   const [rules, setRules] = useState<AlertRule[]>([])
   const [portfolios, setPortfolios] = useState<PortfolioSummary[]>([])
@@ -50,7 +51,9 @@ export function Alerts({
   const [batchMenuOpen, setBatchMenuOpen] = useState(false)
   const [batchMode, setBatchMode] = useState(false)
   const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [dockPinned, setDockPinned] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
+  const naturalButtonRef = useRef<HTMLButtonElement>(null)
   const remoteChannels = useMemo(
     () => channels.filter((channel) => channel.type !== 'local'),
     [channels]
@@ -87,6 +90,39 @@ export function Alerts({
       active = false
     }
   }, [refreshKey])
+
+  useEffect(() => {
+    if (tab !== 'targets' || loading || !rules.length) {
+      setDockPinned(false)
+      return
+    }
+    const button = naturalButtonRef.current
+    const scroller = scrollRef.current
+    if (!button || !scroller) return
+    let frame = 0
+    const update = () => {
+      frame = 0
+      const rect = button.getBoundingClientRect()
+      const tabbar = document.querySelector('.tabbar')
+      const bottomEdge = tabbar
+        ? tabbar.getBoundingClientRect().top
+        : window.innerHeight
+      setDockPinned(rect.bottom > bottomEdge + rect.height / 2)
+    }
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(update)
+    }
+    update()
+    const settle = window.setTimeout(update, 380)
+    scroller.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('resize', onScroll)
+    return () => {
+      window.clearTimeout(settle)
+      scroller.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onScroll)
+      if (frame) cancelAnimationFrame(frame)
+    }
+  }, [tab, loading, rules.length, scrollRef])
 
   async function toggleRule(rule: AlertRule, next: boolean) {
     setRules((current) =>
@@ -320,14 +356,32 @@ export function Alerts({
                   </div>
                 </div>
               ))}
-              <button
-                type="button"
-                className="new-card"
-                onClick={() => openModal({ type: 'alertForm' })}
-              >
-                <Plus size={15} />
-                {t('alerts.create')}
-              </button>
+              <div className="new-card-dock">
+                <button
+                  ref={naturalButtonRef}
+                  type="button"
+                  className={`new-card${dockPinned ? ' is-hidden' : ''}`}
+                  onClick={() => openModal({ type: 'alertForm' })}
+                >
+                  <Plus size={15} />
+                  {t('alerts.create')}
+                </button>
+              </div>
+              {dockPinned
+                ? createPortal(
+                    <div className="new-card-dock is-fixed">
+                      <button
+                        type="button"
+                        className="new-card"
+                        onClick={() => openModal({ type: 'alertForm' })}
+                      >
+                        <Plus size={15} />
+                        {t('alerts.create')}
+                      </button>
+                    </div>,
+                    document.body
+                  )
+                : null}
             </>
           ) : (
             <EmptyState

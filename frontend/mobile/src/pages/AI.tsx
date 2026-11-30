@@ -247,6 +247,16 @@ export function AI({
 
   const needsSetup = configured === false
   const canReport = context?.kind === 'portfolio' && !needsSetup
+  const emptyHint = !context
+    ? t('ai.emptyHintNone')
+    : context.kind === 'portfolio'
+      ? t('ai.emptyHintPortfolio', { name: context.name })
+      : t('ai.emptyHintInstrument')
+  const composerPlaceholder = !context
+    ? t('ai.placeholderNone')
+    : context.kind === 'portfolio'
+      ? t('ai.placeholderPortfolio')
+      : t('ai.placeholderInstrument')
   const filteredPortfolios = useMemo(
     () =>
       portfolios.filter((portfolio) =>
@@ -349,7 +359,7 @@ export function AI({
           <div className="ai-empty">
             <div className="orb" />
             <h3>{t('ai.emptyThread')}</h3>
-            <p>{t('mobile.contextHint')}</p>
+            <p>{emptyHint}</p>
           </div>
         )}
       </div>
@@ -360,7 +370,7 @@ export function AI({
             <textarea
               rows={1}
               value={draft}
-              placeholder={t('mobile.aiPlaceholder')}
+              placeholder={composerPlaceholder}
               onChange={(event) => setDraft(event.target.value)}
               aria-label={t('ai.placeholder')}
             />
