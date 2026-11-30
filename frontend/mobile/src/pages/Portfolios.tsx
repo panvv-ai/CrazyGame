@@ -1,18 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronRight, GripVertical, Plus, Settings } from 'lucide-react'
+import { Plus, Settings } from 'lucide-react'
 
 import { api } from '../../../src/crazygame/api'
 import {
   changeClass,
-  formatMoney,
   formatPercent,
-  type Language,
 } from '../../../src/crazygame/lib'
-import type {
-  OverviewAggregate,
-  PortfolioSummary,
-} from '../../../src/crazygame/types'
+import type { PortfolioSummary } from '../../../src/crazygame/types'
 import {
   EmptyState,
   InstrumentBadge,
@@ -30,16 +25,19 @@ export function Portfolios({
   onNewPortfolio: () => void
   onOpenSettings: () => void
 }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { refreshKey } = useMobile()
-  const language = i18n.language as Language
   const [items, setItems] = useState<PortfolioSummary[]>([])
-  const [aggregate, setAggregate] = useState<OverviewAggregate | null>(null)
   const [loading, setLoading] = useState(true)
   const [draggingId, setDraggingId] = useState<number | null>(null)
   const itemsRef = useRef<PortfolioSummary[]>([])
   const draggingRef = useRef<number | null>(null)
   const suppressClickRef = useRef(false)
+  const longPressRef = useRef<{
+    timer: number
+    x: number
+    y: number
+  } | null>(null)
 
   useEffect(() => {
     itemsRef.current = items
@@ -48,11 +46,11 @@ export function Portfolios({
   useEffect(() => {
     let active = true
     setLoading(true)
-    Promise.all([api.portfolios(), api.overviewAggregate()])
-      .then(([portfolios, overview]) => {
+    api
+      .portfolios()
+      .then((portfolios) => {
         if (!active) return
         setItems(portfolios.items)
-        setAggregate(overview)
       })
       .catch(() => undefined)
       .finally(() => {
@@ -63,12 +61,19 @@ export function Portfolios({
     }
   }, [refreshKey])
 
-  function startDrag(event: React.PointerEvent, id: number) {
-    event.preventDefault()
-    event.stopPropagation()
+  function cancelLongPress() {
+    const pending = longPressRef.current
+    if (pending) {
+      window.clearTimeout(pending.timer)
+      longPressRef.current = null
+    }
+  }
+
+  function beginDrag(id: number) {
     draggingRef.current = id
     setDraggingId(id)
     const onMove = (moveEvent: PointerEvent) => {
+      moveEvent.preventDefault()
       const target = document
         .elementFromPoint(moveEvent.clientX, moveEvent.clientY)
         ?.closest('[data-portfolio-row]') as HTMLElement | null
@@ -105,6 +110,27 @@ export function Portfolios({
     document.addEventListener('pointerup', onUp, { once: true })
   }
 
+  function onCardPointerDown(event: React.PointerEvent, id: number) {
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    cancelLongPress()
+    const x = event.clientX
+    const y = event.clientY
+    const timer = window.setTimeout(() => {
+      longPressRef.current = null
+      if (typeof navigator.vibrate === 'function') navigator.vibrate(12)
+      beginDrag(id)
+    }, 420)
+    longPressRef.current = { timer, x, y }
+  }
+
+  function onCardPointerMove(event: React.PointerEvent) {
+    const pending = longPressRef.current
+    if (!pending) return
+    if (Math.abs(event.clientX - pending.x) > 8 || Math.abs(event.clientY - pending.y) > 8) {
+      cancelLongPress()
+    }
+  }
+
   return (
     <>
       <PageHeader
@@ -127,22 +153,6 @@ export function Portfolios({
             <span>{t('mobile.portfolioCountLabel')}</span>
             <b>{t('mobile.portfolioCount', { count: items.length })}</b>
           </div>
-          <div>
-            <span>{t('overview.todayPnl')}</span>
-            <b className={changeClass(aggregate?.day_pnl)}>
-              {aggregate
-                ? formatMoney(aggregate.day_pnl, aggregate.currency, language)
-                : '--'}
-            </b>
-          </div>
-          <div>
-            <span>{t('overview.positionLabel')}</span>
-            <b>
-              {aggregate?.position_ratio != null
-                ? `${Math.round(aggregate.position_ratio * 100)}%`
-                : '--'}
-            </b>
-          </div>
         </div>
 
         <div style={{ marginTop: 16 }}>
@@ -159,6 +169,12 @@ export function Portfolios({
                   if (suppressClickRef.current) return
                   onOpenPortfolio(portfolio.id)
                 }}
+                onPointerDown={(event) => onCardPointerDown(event, portfolio.id)}
+                onPointerMove={onCardPointerMove}
+                onPointerUp={cancelLongPress}
+                onPointerCancel={cancelLongPress}
+                onPointerLeave={cancelLongPress}
+                onContextMenu={(event) => event.preventDefault()}
               >
                 <span className="pf-card-main">
                   <span className="pf-card-title">
@@ -185,15 +201,6 @@ export function Portfolios({
                     </b>
                   </span>
                 </span>
-                <span
-                  className="drag-handle"
-                  data-drag-handle
-                  onPointerDown={(event) => startDrag(event, portfolio.id)}
-                  aria-label={t('common.actions')}
-                >
-                  <GripVertical size={14} />
-                </span>
-                <ChevronRight size={14} color="var(--faint)" />
               </button>
             ))
           ) : (
@@ -210,10 +217,12 @@ export function Portfolios({
         </div>
 
         {!loading && items.length ? (
-          <button type="button" className="new-card" onClick={onNewPortfolio}>
-            <Plus size={15} />
-            {t('portfolios.newPortfolio')}
-          </button>
+          <div className="new-card-dock">
+            <button type="button" className="new-card" onClick={onNewPortfolio}>
+              <Plus size={15} />
+              {t('portfolios.newPortfolio')}
+            </button>
+          </div>
         ) : null}
 
         <p className="section-note" style={{ marginTop: 18 }}>

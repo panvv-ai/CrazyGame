@@ -344,7 +344,7 @@ export interface PortfolioReport {
 
 export interface InboxMessage {
   id: number
-  kind: 'report' | 'alert' | 'system'
+  kind: 'report' | 'diagnosis' | 'alert' | 'system'
   title: string
   summary: string
   body: string

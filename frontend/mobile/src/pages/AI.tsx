@@ -54,7 +54,7 @@ export function AI({
   onPresetConsumed?: () => void
 }) {
   const { t } = useTranslation()
-  const { refreshKey } = useMobile()
+  const { refreshKey, bump, refreshUnread } = useMobile()
   const presetRef = useRef(presetInstrumentId)
   presetRef.current = presetInstrumentId
   const [configured, setConfigured] = useState<boolean | null>(null)
@@ -219,6 +219,9 @@ export function AI({
     try {
       const payload = await aiApi.portfolioReport(context.id)
       setReport(payload.content_markdown)
+      window.dispatchEvent(new CustomEvent('crazygame:inbox-changed'))
+      refreshUnread()
+      bump()
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : t('common.unknownError'))
     } finally {

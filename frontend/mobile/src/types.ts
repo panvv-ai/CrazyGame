@@ -33,6 +33,7 @@ export type ModalState =
   | { type: 'alertForm'; rule?: AlertRule; presetInstrumentId?: number }
   | { type: 'channels' }
   | { type: 'message'; message: InboxMessage }
+  | { type: 'deleteMessages'; ids: number[] }
   | { type: 'instrument'; item: DetailInstrument }
   | { type: 'recognize'; items: RecognizedInstrument[] }
   | { type: 'ruleMenu'; rule: AlertRule }

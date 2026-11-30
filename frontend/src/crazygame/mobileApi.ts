@@ -171,7 +171,7 @@ interface StoredPortfolioReport {
 
 interface StoredInboxMessage {
   id: number
-  kind: 'report' | 'alert' | 'system'
+  kind: 'report' | 'diagnosis' | 'alert' | 'system'
   title: string
   summary: string
   body: string
@@ -1405,10 +1405,31 @@ export async function mobilePortfolioReport(
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(
       new Date()
     )
-  return generatePortfolioReportInternal(state, portfolio, date, state.settings.language, {
-    force: true,
-    persist: false,
+  const report = await generatePortfolioReportInternal(
+    state,
+    portfolio,
+    date,
+    state.settings.language,
+    {
+      force: true,
+      persist: false,
+    }
+  )
+  addInboxMessage(state, {
+    kind: 'diagnosis',
+    title: i18n.t('mobile.diagnosis.inboxTitle', {
+      name: portfolio.name,
+      date,
+    }),
+    summary: i18n.t('mobile.diagnosis.inboxSummary', {
+      model: report.model_label || 'CrazyGame',
+    }),
+    body: report.content_markdown,
+    ref_kind: 'portfolio',
+    ref_id: portfolioId,
   })
+  saveState(state)
+  return report
 }
 
 
@@ -1977,6 +1998,16 @@ export async function mobileApiRequest<T>(
     }
     saveState(state)
     return { ok: true, updated } as T
+  }
+
+  if (url.pathname === '/inbox/delete' && method === 'POST') {
+    const ids = new Set(
+      Array.isArray(body.ids) ? body.ids.map((item) => Number(item)) : []
+    )
+    const before = state.inbox.length
+    state.inbox = state.inbox.filter((item) => !ids.has(item.id))
+    saveState(state)
+    return { ok: true, deleted: before - state.inbox.length } as T
   }
 
   if (segments[0] === 'inbox' && segments[1] && segments[2] === 'read' && method === 'POST') {

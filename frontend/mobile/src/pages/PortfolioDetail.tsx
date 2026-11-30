@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   ArrowLeftRight,
-  Settings,
   SlidersHorizontal,
   MoreHorizontal,
 } from 'lucide-react'
@@ -34,11 +33,9 @@ import { useMobile } from '../context'
 export function PortfolioDetail({
   portfolioId,
   onBack,
-  onOpenSettings,
 }: {
   portfolioId: number
   onBack: () => void
-  onOpenSettings: () => void
 }) {
   const { t, i18n } = useTranslation()
   const { refreshKey, bump, openModal, notify } = useMobile()
@@ -133,26 +130,16 @@ export function PortfolioDetail({
         onBack={onBack}
         compactTitle={title}
         actions={
-          <>
-            {detail ? (
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => openModal({ type: 'portfolioMenu', portfolio: detail })}
-                aria-label={t('mobile.portfolioActions')}
-              >
-                <MoreHorizontal size={18} />
-              </button>
-            ) : null}
+          detail ? (
             <button
               type="button"
               className="icon-btn"
-              onClick={onOpenSettings}
-              aria-label={t('nav.settings')}
+              onClick={() => openModal({ type: 'portfolioMenu', portfolio: detail })}
+              aria-label={t('mobile.portfolioActions')}
             >
-              <Settings size={18} />
+              <MoreHorizontal size={18} />
             </button>
-          </>
+          ) : null
         }
       />
       <div className="page">
@@ -378,7 +365,7 @@ export function PortfolioDetail({
                 subtitle={
                   report
                     ? `${report.trade_date} · ${report.model_label || 'CrazyGame'}`
-                    : t('portfolios.noReport')
+                    : t('portfolios.noReportHint')
                 }
                 action={
                   report ? (
@@ -403,7 +390,7 @@ export function PortfolioDetail({
                     </div>
                   </>
                 ) : (
-                  <p className="section-note">{t('portfolios.noReportHint')}</p>
+                  <p className="section-note">{t('portfolios.noReport')}</p>
                 )}
               </div>
             </section>

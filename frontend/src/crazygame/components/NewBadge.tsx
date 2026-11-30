@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 
-const WEEK_MS = 7 * 24 * 60 * 60 * 1000
+const NEW_MS = 3 * 24 * 60 * 60 * 1000
 
 interface NewBadgeProps {
   createdAt?: string | null
@@ -12,6 +12,6 @@ export function NewBadge({ createdAt, now = new Date() }: NewBadgeProps) {
   if (!createdAt) return null
   const created = new Date(createdAt)
   if (Number.isNaN(created.getTime())) return null
-  if (now.getTime() - created.getTime() > WEEK_MS) return null
+  if (now.getTime() - created.getTime() > NEW_MS) return null
   return <span className="badge-new">{t('common.newLabel')}</span>
 }

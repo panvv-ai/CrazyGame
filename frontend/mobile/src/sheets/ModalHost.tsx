@@ -95,6 +95,27 @@ export function ModalHost({
   if (modal.type === 'message') {
     return <MessageSheet message={modal.message} onClose={onClose} />
   }
+  if (modal.type === 'deleteMessages') {
+    return (
+      <ConfirmDialog
+        title={t('alerts.deleteConfirmTitle')}
+        body={t('alerts.deleteConfirmBody')}
+        confirmLabel={t('alerts.deleteConfirmLabel')}
+        danger
+        onClose={onClose}
+        onConfirm={() => {
+          void api
+            .deleteMessages(modal.ids)
+            .then(() => {
+              onSaved()
+              onClose()
+              notify(t('mobile.deleted'))
+            })
+            .catch(() => notify(t('common.unknownError')))
+        }}
+      />
+    )
+  }
   if (modal.type === 'instrument') {
     return (
       <InstrumentSheet

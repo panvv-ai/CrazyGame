@@ -182,7 +182,6 @@ export default function App() {
       <PortfolioDetail
         portfolioId={view.id}
         onBack={pop}
-        onOpenSettings={() => push({ view: 'settings' })}
       />
     )
   } else if (view.view === 'settings') {

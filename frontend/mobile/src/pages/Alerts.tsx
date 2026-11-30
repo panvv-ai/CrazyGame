@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Plus, Settings } from 'lucide-react'
+import { Check, ChevronDown, Plus, Settings } from 'lucide-react'
 
 import { api } from '../../../src/crazygame/api'
 import {
@@ -43,8 +43,14 @@ export function Alerts({
   const [watchlist, setWatchlist] = useState<WatchlistItem[]>([])
   const [channels, setChannels] = useState<NotifyChannel[]>([])
   const [loading, setLoading] = useState(true)
-  const [inboxFilter, setInboxFilter] = useState<'all' | 'alert' | 'report' | 'system'>('all')
+  const [inboxFilter, setInboxFilter] = useState<
+    'all' | 'alert' | 'diagnosis' | 'report' | 'system'
+  >('all')
   const [tab, setTab] = useState<AlertTab>(initialTab)
+  const [batchMenuOpen, setBatchMenuOpen] = useState(false)
+  const [batchMode, setBatchMode] = useState(false)
+  const [selected, setSelected] = useState<Set<number>>(new Set())
+  const menuRef = useRef<HTMLDivElement>(null)
   const remoteChannels = useMemo(
     () => channels.filter((channel) => channel.type !== 'local'),
     [channels]
@@ -150,6 +156,38 @@ export function Alerts({
     refreshUnread()
   }
 
+  function toggleSelect(id: number) {
+    setSelected((current) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  function exitBatch() {
+    setBatchMode(false)
+    setSelected(new Set())
+  }
+
+  function deleteSelected() {
+    const ids = [...selected]
+    if (!ids.length) return
+    openModal({ type: 'deleteMessages', ids })
+    exitBatch()
+  }
+
+  useEffect(() => {
+    if (!batchMenuOpen) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) {
+        setBatchMenuOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [batchMenuOpen])
+
   function frequencyLabel(rule: AlertRule) {
     if (rule.once_per_day) return t('alerts.frequencyDaily')
     if (rule.cooldown_minutes === 30) return t('alerts.frequency30m')
@@ -190,6 +228,7 @@ export function Alerts({
   const groups = useMemo(() => {
     return [
       { key: 'alert' as const, label: t('alerts.groupAlerts') },
+      { key: 'diagnosis' as const, label: t('alerts.groupDiagnosis') },
       { key: 'report' as const, label: t('alerts.groupReports') },
       { key: 'system' as const, label: t('alerts.groupSystem') },
     ]
@@ -357,19 +396,69 @@ export function Alerts({
         {tab === 'messages' ? (
           <>
             <div className="inbox-head">
-              <span className="count">
-                {unreadCount
-                  ? t('alerts.unreadCount', { count: unreadCount })
-                  : t('common.all')}
-              </span>
-              <button type="button" className="text-btn" onClick={() => void markAll()}>
-                {t('alerts.markAllRead')}
-              </button>
+              {batchMode ? (
+                <>
+                  <span className="count">
+                    {t('alerts.selectedCount', { count: selected.size })}
+                  </span>
+                  <div className="inbox-actions">
+                    <button type="button" className="text-btn" onClick={exitBatch}>
+                      {t('common.cancel')}
+                    </button>
+                    <button
+                      type="button"
+                      className="text-btn danger"
+                      disabled={!selected.size}
+                      onClick={() => void deleteSelected()}
+                    >
+                      {t('alerts.deleteSelected')}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div className="inbox-actions">
+                  <div className="batch-menu-wrap" ref={menuRef}>
+                    <button
+                      type="button"
+                      className="text-btn"
+                      onClick={() => setBatchMenuOpen((open) => !open)}
+                    >
+                      {t('alerts.batchActions')}
+                      <ChevronDown size={12} />
+                    </button>
+                    {batchMenuOpen ? (
+                      <div className="batch-menu">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBatchMenuOpen(false)
+                            void markAll()
+                          }}
+                        >
+                          {t('alerts.markAllRead')}
+                        </button>
+                        <button
+                          type="button"
+                          className="danger"
+                          onClick={() => {
+                            setBatchMenuOpen(false)
+                            setBatchMode(true)
+                            setSelected(new Set())
+                          }}
+                        >
+                          {t('alerts.batchDelete')}
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              )}
             </div>
             <div className="chip-row" style={{ margin: '0 -18px 4px', padding: '0 18px' }}>
               {[
                 { key: 'all' as const, label: t('common.all') },
                 { key: 'alert' as const, label: t('alerts.groupAlerts') },
+                { key: 'diagnosis' as const, label: t('alerts.groupDiagnosis') },
                 { key: 'report' as const, label: t('alerts.groupReports') },
                 { key: 'system' as const, label: t('alerts.groupSystem') },
               ].map((filter) => (
@@ -394,11 +483,23 @@ export function Alerts({
                     {group.items.map((message) => (
                       <button
                         type="button"
-                        className="message-row"
+                        className={`message-row${batchMode ? ' is-select' : ''}`}
                         key={message.id}
-                        onClick={() => void markOne(message)}
+                        onClick={() =>
+                          batchMode ? toggleSelect(message.id) : void markOne(message)
+                        }
                       >
-                        {message.read_at ? null : <span className="mark unread-dot" />}
+                        {batchMode ? (
+                          <span
+                            className={`select-box${
+                              selected.has(message.id) ? ' is-on' : ''
+                            }`}
+                          >
+                            {selected.has(message.id) ? <Check size={11} /> : null}
+                          </span>
+                        ) : message.read_at ? null : (
+                          <span className="mark unread-dot" />
+                        )}
                         <span className="body">
                           <strong>{message.title}</strong>
                           <p>{message.summary}</p>

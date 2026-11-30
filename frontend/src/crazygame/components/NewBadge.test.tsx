@@ -7,14 +7,14 @@ import { NewBadge } from './NewBadge'
 const now = new Date('2026-11-27T12:00:00Z')
 
 describe('NewBadge', () => {
-  it('marks items created within a week', () => {
-    render(<NewBadge createdAt="2026-11-24T00:00:00Z" now={now} />)
+  it('marks items created within three days', () => {
+    render(<NewBadge createdAt="2026-11-25T12:00:00Z" now={now} />)
     expect(screen.getByText('new')).toBeInTheDocument()
   })
 
   it('stays hidden for older items', () => {
     const { container } = render(
-      <NewBadge createdAt="2026-11-01T00:00:00Z" now={now} />
+      <NewBadge createdAt="2026-11-24T00:00:00Z" now={now} />
     )
     expect(container).toBeEmptyDOMElement()
   })

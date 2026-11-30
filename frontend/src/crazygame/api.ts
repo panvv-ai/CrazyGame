@@ -274,6 +274,11 @@ export const api = {
     request<{ ok: boolean; updated: number }>('/inbox/read-all', {
       method: 'POST',
     }),
+  deleteMessages: (ids: number[]) =>
+    request<{ ok: boolean; deleted: number }>('/inbox/delete', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    }),
 
   exportTransfer: async (payload: {
     modules: TransferModule[]

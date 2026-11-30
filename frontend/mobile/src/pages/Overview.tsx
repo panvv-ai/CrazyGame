@@ -12,7 +12,6 @@ import {
 } from '../../../src/crazygame/lib'
 import type {
   InboxMessage,
-  OverviewAggregate,
   OverviewInsight,
   RankingItem,
   WatchlistMover,
@@ -39,30 +38,24 @@ export function Overview({
   const { t, i18n } = useTranslation()
   const { refreshKey, openModal } = useMobile()
   const language = i18n.language as Language
-  const [aggregate, setAggregate] = useState<OverviewAggregate | null>(null)
   const [ranking, setRanking] = useState<RankingItem[]>([])
   const [insight, setInsight] = useState<OverviewInsight | null>(null)
   const [unread, setUnread] = useState<InboxMessage[]>([])
   const [movers, setMovers] = useState<WatchlistMover[]>([])
   const [sort, setSort] = useState<'return' | 'day'>('return')
-  const [failed, setFailed] = useState(false)
   const [loading, setLoading] = useState(true)
   const [rankingLoading, setRankingLoading] = useState(true)
 
   useEffect(() => {
     let active = true
-    setFailed(false)
     setLoading(true)
     Promise.allSettled([
-      api.overviewAggregate(),
       api.overviewInsight(),
       api.inbox(true),
       api.watchlistMovers(4),
     ]).then((results) => {
       if (!active) return
-      const [aggregateResult, insightResult, inboxResult, moversResult] = results
-      if (aggregateResult.status === 'fulfilled') setAggregate(aggregateResult.value)
-      else setFailed(true)
+      const [insightResult, inboxResult, moversResult] = results
       if (insightResult.status === 'fulfilled') setInsight(insightResult.value)
       if (inboxResult.status === 'fulfilled') setUnread(inboxResult.value.items)
       if (moversResult.status === 'fulfilled') setMovers(moversResult.value.items)
@@ -110,61 +103,6 @@ export function Overview({
         }
       />
       <div className="page">
-        {failed ? (
-          <p className="loading-line">{t('common.unknownError')}</p>
-        ) : null}
-
-        <section className="card hero">
-          <div className="hero-top">
-            <span className="hero-label">{t('overview.totalAssets')}</span>
-            <span className="tag soft">{t('overview.aggregateSub')}</span>
-          </div>
-          {aggregate ? (
-            <>
-              <div className="hero-total">
-                {formatMoney(aggregate.total_value, aggregate.currency, language)}
-              </div>
-              <div className="pnl-grid">
-                <div className="pnl-item">
-                  <span>{t('overview.todayPnl')}</span>
-                  <strong className={changeClass(aggregate.day_pnl)}>
-                    {formatMoney(aggregate.day_pnl, aggregate.currency, language)}
-                    <em>{formatPercent(aggregate.day_pnl_pct)}</em>
-                  </strong>
-                </div>
-                <div className="pnl-item">
-                  <span>{t('overview.totalPnl')}</span>
-                  <strong className={changeClass(aggregate.total_pnl)}>
-                    {formatMoney(aggregate.total_pnl, aggregate.currency, language)}
-                    <em>{formatPercent(aggregate.total_pnl_pct)}</em>
-                  </strong>
-                </div>
-              </div>
-              <div className="invested">
-                <span>{t('overview.invested')}</span>
-                <b>{formatMoney(aggregate.invested, aggregate.currency, language)}</b>
-              </div>
-              <div className="alloc">
-                <div className="alloc-bar">
-                  <i style={{ width: `${Math.round((aggregate.position_ratio ?? 0) * 100)}%` }} />
-                </div>
-                <div className="alloc-legend">
-                  <span>
-                    {t('overview.marketValueLabel')}{' '}
-                    <b>{Math.round((aggregate.position_ratio ?? 0) * 100)}%</b>
-                  </span>
-                  <span>
-                    {t('overview.cashLabel')}{' '}
-                    <b>{formatMoney(aggregate.cash, aggregate.currency, language)}</b>
-                  </span>
-                </div>
-              </div>
-            </>
-          ) : (
-            <p className="loading-line">{t('common.loading')}</p>
-          )}
-        </section>
-
         <section className="section">
           <SectionHead
             title={t('overview.ranking')}
