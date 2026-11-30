@@ -48,8 +48,8 @@ android {
         applicationId = "ai.panvv.crazygame"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "1.4.6"
+        versionCode = 13
+        versionName = "1.4.9"
     }
 
     buildFeatures {
