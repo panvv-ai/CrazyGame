@@ -714,6 +714,12 @@ button:focus-visible { outline: none; }
 }
 .watch-row.is-swiped { transform: translateX(-186px); }
 .watch-row.is-dragging { opacity: .6; transform: scale(.985); border-radius: 12px; }
+.watch-row-wrap.is-grabbed {
+  z-index: 3; border-radius: 14px;
+  box-shadow: 0 18px 44px oklch(4% 0.02 260 / .6);
+}
+.watch-row.is-grabbed { background: oklch(23% 0.045 258 / .98); }
+.watch-row.is-pressing { background: oklch(21% 0.04 258 / .96); }
 .watch-who { min-width: 0; flex: 1; }
 .watch-who strong { display: block; font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .watch-who small { display: flex; align-items: center; gap: 5px; margin-top: 4px; font-family: var(--font-data); font-size: 9.5px; color: var(--faint); }
@@ -769,22 +775,37 @@ button:focus-visible { outline: none; }
 .pf-summary b { display: block; margin-top: 3px; font-family: var(--font-data); font-size: 13px; font-weight: 600; }
 
 .pf-card-row {
-  position: relative; display: flex; align-items: center; gap: 11px;
+  position: relative; z-index: 2; display: flex; align-items: center; gap: 11px;
   padding: 13px 12px 13px 15px; border-radius: 18px;
   border: 1px solid var(--line);
-  background: linear-gradient(150deg, oklch(24% 0.045 256 / .78), oklch(17% 0.034 258 / .9));
+  background: linear-gradient(150deg, oklch(24% 0.045 256), oklch(17% 0.034 258));
   text-align: left; width: 100%;
-  transition: background .16s, transform .16s, border-color .16s, box-shadow .16s;
+  transition: background .16s, transform .24s var(--ease-out), border-color .16s, box-shadow .16s;
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  touch-action: pan-y;
 }
 .pf-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; }
 .pf-reorder-item { position: relative; border-radius: 18px; }
-.pf-card-row.is-pressing { transform: scale(.985); border-color: oklch(72% 0.16 268 / .28); }
-.pf-card-row.is-grabbed {
-  transform: scale(1.02);
-  border-color: oklch(72% 0.16 268 / .55);
-  background: linear-gradient(150deg, oklch(29% 0.06 262 / .92), oklch(19% 0.045 260 / .96));
+.pf-reorder-item.is-grabbed {
+  z-index: 3;
   box-shadow: 0 18px 44px oklch(4% 0.02 260 / .6);
+}
+.pf-swipe-wrap { position: relative; overflow: hidden; border-radius: 18px; background: oklch(17% 0.034 258); }
+.pf-swipe-actions {
+  position: absolute; inset: 0 0 0 auto; width: 132px; z-index: 1;
+  display: grid; grid-template-columns: repeat(2, 1fr);
+}
+.pf-swipe-actions button {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  font-size: 9.5px; color: var(--ink);
+}
+.pf-swipe-actions button svg { width: 16px; height: 16px; }
+.pf-swipe-actions .edit { background: oklch(48% 0.12 255); }
+.pf-swipe-actions .remove { background: oklch(50% 0.17 22); }
+.pf-card-row.is-pressing { border-color: oklch(72% 0.16 268 / .28); background: oklch(21% 0.04 258); }
+.pf-card-row.is-grabbed {
+  border-color: oklch(72% 0.16 268 / .55);
+  background: linear-gradient(150deg, oklch(29% 0.06 262), oklch(19% 0.045 260));
 }
 .pf-card-row + .pf-card-row { margin-top: 8px; }
 .pf-card-row:active { transform: scale(.99); }
@@ -809,17 +830,23 @@ button:focus-visible { outline: none; }
 .new-card svg { width: 15px; height: 15px; }
 .new-card:active { border-color: oklch(72% 0.16 268 / .4); color: var(--accent); background: oklch(72% 0.16 268 / .06); }
 
-.new-card-dock {
-  position: sticky;
-  bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 12px);
-  z-index: 20;
-  margin-top: 9px;
+.new-card-dock { margin-top: 9px; }
+.new-card-dock .new-card { margin-top: 0; }
+.new-card-dock .new-card.is-hidden { visibility: hidden; }
+.new-card-dock.is-fixed {
+  position: fixed; left: 18px; right: 18px;
+  bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 6px);
+  z-index: 24; margin-top: 0;
+  animation: dockIn .18s var(--ease-out) both;
 }
-.new-card-dock .new-card {
-  margin-top: 0;
-  background: oklch(17% 0.034 258 / .94);
+.new-card-dock.is-fixed .new-card {
+  background: oklch(17% 0.034 258 / .96);
   backdrop-filter: blur(14px) saturate(140%);
-  box-shadow: 0 14px 34px oklch(4% 0.02 260 / .55);
+  box-shadow: 0 14px 34px oklch(4% 0.02 260 / .6);
+}
+@keyframes dockIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
 }
 
 .pf-hero { padding: 18px; }

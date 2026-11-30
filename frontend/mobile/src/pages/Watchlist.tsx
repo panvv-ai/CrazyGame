@@ -9,8 +9,8 @@ import {
   Search,
   Settings,
   Trash2,
-  GripVertical,
 } from 'lucide-react'
+import { Reorder } from 'motion/react'
 
 import { aiApi } from '../../../src/crazygame/ai'
 import { api } from '../../../src/crazygame/api'
@@ -33,6 +33,7 @@ import {
   Segmented,
   Sparkline,
 } from '../components/ui'
+import { useLongPressDrag } from '../components/useLongPressDrag'
 import { useMobile } from '../context'
 import type { DetailInstrument } from '../types'
 
@@ -117,10 +118,8 @@ export function Watchlist({
   const [sparklines, setSparklines] = useState<Record<number, number[]>>({})
   const [swipedId, setSwipedId] = useState<number | null>(null)
   const [recognizing, setRecognizing] = useState(false)
-  const [draggingId, setDraggingId] = useState<number | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const itemsRef = useRef<WatchlistItem[]>([])
-  const draggingRef = useRef<{ id: number; group: InstrumentScope | 'all'; kind: WatchlistKind | 'all' } | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -273,63 +272,40 @@ export function Watchlist({
     }
   }
 
-  function startDrag(
-    event: React.PointerEvent,
-    item: WatchlistItem,
-    group: InstrumentScope | 'all',
-    kind: WatchlistKind | 'all'
-  ) {
-    event.preventDefault()
-    event.stopPropagation()
-    draggingRef.current = { id: item.id, group, kind }
-    setDraggingId(item.id)
-    const onMove = (moveEvent: PointerEvent) => {
-      const target = document
-        .elementFromPoint(moveEvent.clientX, moveEvent.clientY)
-        ?.closest('[data-watch-row]') as HTMLElement | null
-      if (!target) return
-      const targetId = Number(target.dataset.watchRow)
-      const state = draggingRef.current
-      if (!state || targetId === state.id) return
-      const targetItem = itemsRef.current.find((row) => row.id === targetId)
-      if (!targetItem) return
-      const targetGroup =
-        state.group === 'all'
-          ? 'all'
-          : GROUPS.find((entry) => entry.match(targetItem))?.key
-      if (targetGroup !== state.group) return
-      setItems((current) => {
-        const sourceIndex = current.findIndex((row) => row.id === state.id)
-        const targetIndex = current.findIndex((row) => row.id === targetId)
-        if (sourceIndex < 0 || targetIndex < 0) return current
-        const next = [...current]
-        const [moved] = next.splice(sourceIndex, 1)
-        next.splice(targetIndex, 0, moved)
-        itemsRef.current = next
-        return next
+  function reorderVisible(nextVisible: WatchlistItem[]) {
+    const ids = new Set(nextVisible.map((item) => item.id))
+    const next = [...itemsRef.current]
+    let cursor = 0
+    for (let index = 0; index < next.length; index += 1) {
+      if (ids.has(next[index].id)) {
+        next[index] = nextVisible[cursor]
+        cursor += 1
+      }
+    }
+    itemsRef.current = next
+    setItems(next)
+  }
+
+  function commitOrder(kind: WatchlistKind | 'all') {
+    const ids = itemsRef.current
+      .filter((row) => kind === 'all' || row.kind === kind)
+      .map((row) => row.id)
+    api
+      .reorderWatchlist(kind, ids)
+      .then((payload) => {
+        if (kind === 'all') {
+          itemsRef.current = payload.items
+          setItems(payload.items)
+          return
+        }
+        const byId = new Map(payload.items.map((item) => [item.id, item]))
+        setItems((current) => {
+          const next = current.map((item) => byId.get(item.id) ?? item)
+          itemsRef.current = next
+          return next
+        })
       })
-    }
-    const onUp = () => {
-      const state = draggingRef.current
-      draggingRef.current = null
-      setDraggingId(null)
-      document.removeEventListener('pointermove', onMove)
-      document.removeEventListener('pointerup', onUp)
-      if (!state) return
-      const ids = itemsRef.current
-        .filter((row) =>
-          state.group === 'all'
-            ? true
-            : GROUPS.find((entry) => entry.key === state.group)?.match(row)
-        )
-        .map((row) => row.id)
-      api
-        .reorderWatchlist(state.kind, ids)
-        .then((payload) => setItems(payload.items))
-        .catch(() => undefined)
-    }
-    document.addEventListener('pointermove', onMove, { passive: false })
-    document.addEventListener('pointerup', onUp, { once: true })
+      .catch(() => undefined)
   }
 
   return (
@@ -474,41 +450,52 @@ export function Watchlist({
                   <h3>{t(group.label)}</h3>
                   <span>{t('watchlist.count', { count: groupItems.length })}</span>
                 </header>
-                <div className="list">
+                <Reorder.Group
+                  as="div"
+                  axis="y"
+                  className="list watch-list"
+                  values={groupItems}
+                  onReorder={reorderVisible}
+                >
                   {groupItems.map((item) => (
                     <WatchRow
                       key={item.id}
                       item={item}
                       sparkline={sparklines[item.instrument_id] ?? []}
                       swiped={swipedId === item.id}
-                      dragging={draggingId === item.id}
                       onSwipe={setSwipedId}
                       onOpen={() => onOpenInstrument(item)}
                       onAlert={() => onNewAlert(item.instrument_id)}
                       onRemove={() => onRemove(item)}
-                      onDragStart={(event) => startDrag(event, item, group.key, group.kind)}
+                      onReorderEnd={() => commitOrder(group.kind)}
                     />
                   ))}
-                </div>
+                </Reorder.Group>
               </section>
             ))
           ) : (
-            <div className="list" style={{ marginTop: 6 }}>
+            <Reorder.Group
+              as="div"
+              axis="y"
+              className="list watch-list"
+              style={{ marginTop: 6 }}
+              values={visible}
+              onReorder={reorderVisible}
+            >
               {visible.map((item) => (
                 <WatchRow
                   key={item.id}
                   item={item}
                   sparkline={sparklines[item.instrument_id] ?? []}
                   swiped={swipedId === item.id}
-                  dragging={draggingId === item.id}
                   onSwipe={setSwipedId}
                   onOpen={() => onOpenInstrument(item)}
                   onAlert={() => onNewAlert(item.instrument_id)}
                   onRemove={() => onRemove(item)}
-                  onDragStart={(event) => startDrag(event, item, 'all', 'all')}
+                  onReorderEnd={() => commitOrder('all')}
                 />
               ))}
-            </div>
+            </Reorder.Group>
           )
         ) : (
           <EmptyState
@@ -534,30 +521,43 @@ function WatchRow({
   item,
   sparkline,
   swiped,
-  dragging,
   onSwipe,
   onOpen,
   onAlert,
   onRemove,
-  onDragStart,
+  onReorderEnd,
 }: {
   item: WatchlistItem
   sparkline: number[]
   swiped: boolean
-  dragging: boolean
   onSwipe: (id: number | null) => void
   onOpen: () => void
   onAlert: () => void
   onRemove: () => void
-  onDragStart: (event: React.PointerEvent) => void
+  onReorderEnd: () => void
 }) {
   const { t } = useTranslation()
   const [offset, setOffset] = useState(0)
   const startRef = useRef<{ x: number; y: number; moved: boolean } | null>(null)
+  const drag = useLongPressDrag({
+    onDragEnd: onReorderEnd,
+    onGrab: () => {
+      onSwipe(null)
+      setOffset(0)
+    },
+  })
   const tone = (item.quote?.change_pct ?? 0) >= 0 ? 'up' : 'down'
 
   return (
-    <div className="watch-row-wrap" data-watch-row={item.id}>
+    <Reorder.Item
+      value={item}
+      as="div"
+      className={`watch-row-wrap${drag.grabbed ? ' is-grabbed' : ''}`}
+      dragListener={false}
+      dragControls={drag.controls}
+      whileDrag={{ scale: 1.01, zIndex: 5 }}
+      onDragEnd={drag.handleDragEnd}
+    >
       <div className="swipe-actions" aria-hidden="true">
         <button type="button" className="detail" onClick={onOpen}>
           <LineChart size={16} />
@@ -574,17 +574,21 @@ function WatchRow({
       </div>
       <button
         type="button"
-        className={`watch-row${swiped ? ' is-swiped' : ''}${dragging ? ' is-dragging' : ''}`}
+        className={`watch-row${swiped ? ' is-swiped' : ''}${
+          drag.grabbed ? ' is-grabbed' : ''
+        }${drag.pressing ? ' is-pressing' : ''}`}
         style={
           swiped || offset
             ? { transform: `translateX(${swiped ? -186 : offset}px)` }
             : undefined
         }
         onPointerDown={(event) => {
-          if ((event.target as HTMLElement).closest('[data-drag-handle]')) return
           startRef.current = { x: event.clientX, y: event.clientY, moved: false }
+          drag.handlers.onPointerDown(event)
         }}
         onPointerMove={(event) => {
+          drag.handlers.onPointerMove(event)
+          if (drag.grabbedRef.current) return
           const start = startRef.current
           if (!start) return
           const dx = event.clientX - start.x
@@ -595,9 +599,14 @@ function WatchRow({
           }
         }}
         onPointerUp={(event) => {
+          drag.handlers.onPointerUp()
           const start = startRef.current
           startRef.current = null
           if (!start) return
+          if (drag.suppressClickRef.current) {
+            setOffset(0)
+            return
+          }
           if (!start.moved) {
             const dy = Math.abs(event.clientY - start.y)
             if (dy > 8) {
@@ -617,9 +626,12 @@ function WatchRow({
           setOffset(0)
         }}
         onPointerCancel={() => {
+          drag.handlers.onPointerCancel()
           startRef.current = null
           setOffset(0)
         }}
+        onPointerLeave={drag.handlers.onPointerLeave}
+        onContextMenu={drag.handlers.onContextMenu}
       >
         <span className="watch-who">
           <strong>{item.name}</strong>
@@ -638,15 +650,7 @@ function WatchRow({
             {formatPercent(item.quote?.change_pct)}
           </span>
         </span>
-        <span
-          className="drag-handle"
-          data-drag-handle
-          onPointerDown={(event) => onDragStart(event)}
-          aria-label={t('common.actions')}
-        >
-          <GripVertical size={14} />
-        </span>
       </button>
-    </div>
+    </Reorder.Item>
   )
 }

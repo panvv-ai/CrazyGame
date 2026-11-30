@@ -1887,9 +1887,11 @@ export async function mobileApiRequest<T>(
   if (url.pathname === '/overview/ranking') {
     const sort = url.searchParams.get('sort') === 'day' ? 'day' : 'return'
     const cache = newMarketCache()
-    const items = await Promise.all(
-      state.portfolios.map((item) => portfolioSummary(state, item, cache, true))
-    )
+    const items = (
+      await Promise.all(
+        state.portfolios.map((item) => portfolioSummary(state, item, cache, true))
+      )
+    ).filter((item) => item.position_count > 0)
     const key = sort === 'day' ? 'day_change_pct' : 'total_pnl_pct'
     items.sort((a, b) => (b[key] ?? -Infinity) - (a[key] ?? -Infinity))
     const ranked: RankingItem[] = items.map((item) => ({
