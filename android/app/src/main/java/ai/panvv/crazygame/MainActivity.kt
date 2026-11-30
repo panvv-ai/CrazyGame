@@ -33,6 +33,9 @@ class MainActivity : Activity() {
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var albumPermissionCallback: ((Boolean) -> Unit)? = null
     private var imagePickCallback: ((Uri?) -> Unit)? = null
+    private var webViewLoaded = false
+    private var pendingMessageId = 0L
+    private var pendingOpenAlerts = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -64,7 +67,13 @@ class MainActivity : Activity() {
             settings.cacheMode = WebSettings.LOAD_DEFAULT
             if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
             addJavascriptInterface(NativeBridge(this@MainActivity, this, store), "CrazyGameNative")
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    webViewLoaded = true
+                    deliverPendingNavigation()
+                }
+            }
             webChromeClient = object : WebChromeClient() {
                 override fun onShowFileChooser(
                     view: WebView,
@@ -102,6 +111,47 @@ class MainActivity : Activity() {
             }
         }
         webView.loadUrl("file:///android_asset/web/index.html#/")
+        handleIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        val messageId = intent?.getLongExtra(EXTRA_MESSAGE_ID, 0L) ?: 0L
+        val openAlerts = intent?.getBooleanExtra(EXTRA_OPEN_ALERTS, false) ?: false
+        if (messageId > 0) {
+            pendingMessageId = messageId
+            pendingOpenAlerts = false
+        } else if (openAlerts) {
+            pendingOpenAlerts = true
+        } else {
+            return
+        }
+        if (webViewLoaded) deliverPendingNavigation()
+    }
+
+    private fun deliverPendingNavigation() {
+        val messageId = pendingMessageId
+        val openAlerts = pendingOpenAlerts
+        if (messageId <= 0 && !openAlerts) return
+        pendingMessageId = 0
+        pendingOpenAlerts = false
+        webView.postDelayed({
+            val js = if (messageId > 0) {
+                "window.__crazygamePendingMessage=$messageId;" +
+                    "window.dispatchEvent(new CustomEvent('crazygame:open-message'," +
+                    "{detail:{id:$messageId}}));"
+            } else {
+                "window.__crazygamePendingAlerts=true;" +
+                    "window.dispatchEvent(new CustomEvent('crazygame:open-alerts'," +
+                    "{detail:{tab:'messages'}}));"
+            }
+            webView.evaluateJavascript(js, null)
+        }, 400)
     }
 
     private fun applyWebViewInsets(view: android.view.View, insets: WindowInsets) {
@@ -277,6 +327,8 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        const val EXTRA_MESSAGE_ID = "crazygame_message_id"
+        const val EXTRA_OPEN_ALERTS = "crazygame_open_alerts"
         private const val FILE_CHOOSER_REQUEST = 81
         private const val ALBUM_PERMISSION_REQUEST = 82
         private const val IMAGE_PICK_REQUEST = 83

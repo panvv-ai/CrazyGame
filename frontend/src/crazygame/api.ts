@@ -100,6 +100,7 @@ export const api = {
     direction: 'above' | 'below'
     threshold: number
     channel_ids: number[]
+    once?: boolean
     once_per_day: boolean
     market_hours_only: boolean
     cooldown_minutes: number
@@ -120,6 +121,7 @@ export const api = {
       threshold?: number
       channel_ids?: number[]
       enabled?: boolean
+      once?: boolean
       once_per_day?: boolean
       market_hours_only?: boolean
       cooldown_minutes?: number

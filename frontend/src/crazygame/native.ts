@@ -26,7 +26,7 @@ export interface CrazyGameNativeBridge {
     vision: boolean,
     configJson: string
   ): void
-  notify(title: string, body: string): void
+  notify(title: string, body: string, messageId: string): void
   sendNotification(channelJson: string, title: string, body: string): string
   requestNotificationPermission(): void
   pickAlbumImage?: (id: string) => void

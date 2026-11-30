@@ -98,6 +98,7 @@ interface StoredAlert {
   threshold: number
   channel_ids: number[]
   enabled: boolean
+  once: boolean
   once_per_day: boolean
   market_hours_only: boolean
   cooldown_minutes: number
@@ -253,16 +254,25 @@ function readState(): MobileState {
   try {
     const parsed = JSON.parse(raw) as Partial<MobileState>
     const fallback = emptyState()
+    const channels = parsed.channels?.length ? parsed.channels : fallback.channels
+    if (!channels.some((channel) => channel.type === 'local')) {
+      channels.push({ ...fallback.channels[0] })
+    }
+    const alerts = (parsed.alerts ?? []).map((rule) => ({
+      ...rule,
+      once: rule.once ?? false,
+    }))
     cachedState = {
       ...fallback,
       ...parsed,
+      alerts,
       settings: {
         ...fallback.settings,
         ...(parsed.settings ?? {}),
         ai: { ...fallback.settings.ai, ...(parsed.settings?.ai ?? {}) },
         news: { ...fallback.settings.news, ...(parsed.settings?.news ?? {}) },
       },
-      channels: parsed.channels?.length ? parsed.channels : fallback.channels,
+      channels,
       quotes: parsed.quotes ?? {},
       series: parsed.series ?? {},
       next_ids: parsed.next_ids ?? {},
@@ -282,10 +292,23 @@ function saveState(state: MobileState) {
 
 export function initializeMobileRuntime() {
   const state = readState()
-  nativeBridge()?.scheduleAlerts(
+  const bridge = nativeBridge()
+  bridge?.scheduleAlerts(
     state.alerts.some((rule) => rule.enabled),
     15
   )
+  const wantsLocal =
+    state.alerts.some(
+      (rule) =>
+        rule.enabled && rule.channel_ids.includes(LOCAL_NOTIFICATION_CHANNEL_ID)
+    ) ||
+    state.portfolios.some(
+      (portfolio) =>
+        portfolio.report_subscribed &&
+        portfolio.report_push_enabled &&
+        portfolio.report_push_channel_ids.includes(LOCAL_NOTIFICATION_CHANNEL_ID)
+    )
+  if (wantsLocal) bridge?.requestNotificationPermission()
 }
 
 export function reloadMobileState() {
@@ -1037,23 +1060,31 @@ async function pushPortfolioReport(
   portfolio: StoredPortfolio,
   tradeDate: string,
   title: string,
-  content: string
+  summary: string,
+  content: string,
+  messageId: number
 ) {
   if (!portfolio.report_push_enabled) return
   if (!portfolio.report_push_channel_ids.length) return
-  if (portfolio.report_last_pushed_on) {
+  const frequency = portfolio.report_push_frequency_days
+  if (frequency > 0 && portfolio.report_last_pushed_on) {
     const elapsed =
       (Date.parse(`${tradeDate}T00:00:00Z`) -
         Date.parse(`${portfolio.report_last_pushed_on}T00:00:00Z`)) /
       86_400_000
-    if (elapsed < portfolio.report_push_frequency_days) return
+    if (elapsed < frequency) return
   }
   const bridge = nativeBridge()
   if (!bridge) return
   let delivered = false
   for (const channel of state.channels) {
     if (!portfolio.report_push_channel_ids.includes(channel.id)) continue
-    if (!channel.enabled || channel.type === 'local') continue
+    if (!channel.enabled) continue
+    if (channel.type === 'local') {
+      bridge.notify(title, summary, String(messageId))
+      delivered = true
+      continue
+    }
     try {
       const result = JSON.parse(
         bridge.sendNotification(JSON.stringify(channel), title, content)
@@ -1334,16 +1365,28 @@ async function generatePortfolioReportInternal(
 
   if (!hasReportMessage(state, portfolio.id, tradeDate)) {
     const title = reportInboxTitle(portfolio, tradeDate)
-    addInboxMessage(state, {
+    const summary = reportInboxSummary(payload)
+    const message = addInboxMessage(state, {
       kind: 'report',
       title,
-      summary: reportInboxSummary(payload),
+      summary,
       body: content,
       ref_kind: 'portfolio',
       ref_id: portfolio.id,
     })
     row.notified_at = new Date().toISOString()
-    await pushPortfolioReport(state, portfolio, tradeDate, title, content)
+    await pushPortfolioReport(
+      state,
+      portfolio,
+      tradeDate,
+      title,
+      summary,
+      content,
+      message.id
+    )
+    if (portfolio.report_push_frequency_days === 0) {
+      portfolio.report_subscribed = false
+    }
   }
   saveState(state)
   return portfolioReportView(row)
@@ -1545,6 +1588,7 @@ function alertItem(
     threshold: item.threshold,
     channel_ids: item.channel_ids,
     enabled: item.enabled,
+    once: item.once ?? false,
     once_per_day: item.once_per_day,
     market_hours_only: item.market_hours_only,
     cooldown_minutes: item.cooldown_minutes,
@@ -1603,6 +1647,9 @@ async function scanRule(
   if (!quote) return 'quote_unavailable'
   const observed = rule.metric === 'price' ? quote.current_price : quote.change_pct
   if (observed == null) return 'quote_unavailable'
+  if (rule.once && rule.last_triggered_at) {
+    return 'cooldown'
+  }
   if (rule.once_per_day && rule.last_triggered_at) {
     if (rule.last_triggered_at.slice(0, 10) === now.toISOString().slice(0, 10)) {
       return 'cooldown'
@@ -1616,6 +1663,7 @@ async function scanRule(
     rule.direction === 'above' ? observed > rule.threshold : observed < rule.threshold
   if (!matches) return 'condition_not_met'
   rule.last_triggered_at = now.toISOString()
+  if (rule.once) rule.enabled = false
   const hitId = nextId(state, 'alert_hits')
   state.alert_hits.unshift({
     id: hitId,
@@ -1625,25 +1673,44 @@ async function scanRule(
     observed_value: observed,
     snapshot: quote,
   })
-  nativeBridge()?.notify(rule.name || instrument.name, `${instrument.name} ${observed}`)
   const language = state.settings.language
   const priceText =
     quote.current_price === null ? '--' : quote.current_price.toFixed(2)
+  const changeNumber = quote.change_pct
   const changeText =
-    quote.change_pct === null
+    changeNumber === null
       ? '--'
-      : `${quote.change_pct > 0 ? '+' : ''}${quote.change_pct.toFixed(2)}%`
+      : `${changeNumber > 0 ? '+' : ''}${changeNumber.toFixed(2)}%`
+  const thresholdText = rule.threshold.toFixed(2)
+  const relation =
+    rule.direction === 'above'
+      ? i18n.t('alerts.above', { lng: language })
+      : i18n.t('alerts.below', { lng: language })
   const title = i18n.t('mobile.alert.title', {
     name: instrument.name,
-    symbol: instrument.symbol,
     lng: language,
   })
-  const summary = i18n.t('mobile.alert.summary', {
-    name: instrument.name,
-    price: priceText,
-    change: changeText,
-    lng: language,
-  })
+  const summary =
+    rule.metric === 'change_pct'
+      ? i18n.t(
+          changeNumber !== null && changeNumber < 0
+            ? 'mobile.alert.changeDown'
+            : 'mobile.alert.changeUp',
+          {
+            value: changeNumber === null ? '--' : changeNumber.toFixed(2),
+            lng: language,
+          }
+        )
+      : i18n.t(
+          rule.direction === 'above'
+            ? 'mobile.alert.priceAbove'
+            : 'mobile.alert.priceBelow',
+          { price: priceText, threshold: thresholdText, lng: language }
+        )
+  const condition =
+    rule.metric === 'change_pct'
+      ? `${relation} ${thresholdText}%`
+      : `${relation} ${thresholdText}`
   const bodyLines = []
   if (rule.name) {
     bodyLines.push(
@@ -1653,13 +1720,14 @@ async function scanRule(
   bodyLines.push(
     i18n.t('mobile.alert.priceLine', { price: priceText, lng: language }),
     i18n.t('mobile.alert.changeLine', { change: changeText, lng: language }),
+    i18n.t('mobile.alert.conditionLine', { condition, lng: language }),
     i18n.t('mobile.alert.dataLine', {
       freshness: i18n.t(freshnessLabelKey(quote.freshness), { lng: language }),
       time: formatDateTime(quote.as_of, language),
       lng: language,
     })
   )
-  addInboxMessage(state, {
+  const message = addInboxMessage(state, {
     kind: 'alert',
     title,
     summary,
@@ -1667,6 +1735,21 @@ async function scanRule(
     ref_kind: 'alert',
     ref_id: hitId,
   })
+  const bridge = nativeBridge()
+  if (bridge) {
+    if (rule.channel_ids.includes(LOCAL_NOTIFICATION_CHANNEL_ID)) {
+      bridge.notify(title, summary, String(message.id))
+    }
+    for (const channel of state.channels) {
+      if (channel.type === 'local' || !channel.enabled) continue
+      if (!rule.channel_ids.includes(channel.id)) continue
+      try {
+        bridge.sendNotification(JSON.stringify(channel), title, summary)
+      } catch {
+        // One channel failure should not block the others.
+      }
+    }
+  }
   return 'triggered'
 }
 
@@ -2030,7 +2113,7 @@ export async function mobileApiRequest<T>(
     if (segments[2] === 'subscription' && method === 'PUT') {
       if (!portfolio.report_subscribed) throw new Error('not_subscribed')
       const frequency = Number(body.frequency_days ?? 1)
-      if (![1, 2, 7, 30].includes(frequency)) {
+      if (![0, 1, 2, 7, 30].includes(frequency)) {
         throw new Error('unsupported_frequency')
       }
       const ids = Array.isArray(body.channel_ids)
@@ -2427,6 +2510,7 @@ export async function mobileApiRequest<T>(
       threshold: Number(body.threshold),
       channel_ids: (body.channel_ids as number[]) ?? [LOCAL_NOTIFICATION_CHANNEL_ID],
       enabled: true,
+      once: Boolean(body.once),
       once_per_day: Boolean(body.once_per_day),
       market_hours_only: Boolean(body.market_hours_only),
       cooldown_minutes: Number(body.cooldown_minutes ?? 30),
@@ -2457,6 +2541,9 @@ export async function mobileApiRequest<T>(
     const rule = state.alerts.find((item) => item.id === Number(segments[1]))
     if (!rule) throw new Error('alert_not_found')
     Object.assign(rule, body, { updated_at: new Date().toISOString() })
+    if (body.once === true || (body.enabled === true && rule.once)) {
+      rule.last_triggered_at = null
+    }
     saveState(state)
     initializeMobileRuntime()
     const instrument = findInstrument(state, rule.instrument_id)!
@@ -2492,7 +2579,7 @@ export async function mobileApiRequest<T>(
     const bridge = nativeBridge()
     if (!bridge) throw new Error('native_bridge_unavailable')
     const type = String(body.type ?? '')
-    if (type === 'local') bridge.notify('CrazyGame', 'Test notification')
+    if (type === 'local') bridge.notify('CrazyGame', 'Test notification', '0')
     else {
       const result = JSON.parse(
         bridge.sendNotification(
@@ -2512,7 +2599,7 @@ export async function mobileApiRequest<T>(
     if (segments[2] === 'test') {
       const bridge = nativeBridge()
       if (!bridge) throw new Error('native_bridge_unavailable')
-      if (channel.type === 'local') bridge.notify(channel.name, 'Test notification')
+      if (channel.type === 'local') bridge.notify(channel.name, 'Test notification', '0')
       else {
         const result = JSON.parse(
           bridge.sendNotification(
@@ -2651,7 +2738,7 @@ export async function mobileApiRequest<T>(
     }
     state.reviews.unshift(review)
     saveState(state)
-    nativeBridge()?.notify(review.title, content.slice(0, 180))
+    nativeBridge()?.notify(review.title, content.slice(0, 180), '0')
     return { status: 'success', id: review.id } as T
   }
 

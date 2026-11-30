@@ -2,7 +2,9 @@ package ai.panvv.crazygame
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
@@ -44,6 +46,7 @@ class AlertWorker(
             val lastTriggered = rule.optString("last_triggered_at")
                 .takeIf { it.isNotBlank() }
                 ?.let { runCatching { Instant.parse(it) }.getOrNull() }
+            if (rule.optBoolean("once", false) && lastTriggered != null) continue
             if (rule.optBoolean("once_per_day", true) && lastTriggered != null) {
                 val zone = marketZone(instrument.optString("market"))
                 if (lastTriggered.atZone(zone).toLocalDate() == now.atZone(zone).toLocalDate()) {
@@ -68,6 +71,7 @@ class AlertWorker(
             }
             if (!matched) continue
             rule.put("last_triggered_at", now.toString())
+            if (rule.optBoolean("once", false)) rule.put("enabled", false)
             val hitId = System.currentTimeMillis()
             hits.put(
                 JSONObject()
@@ -91,31 +95,59 @@ class AlertWorker(
             } else {
                 "--"
             }
-            val title = if (english) {
-                "Condition alert · $name ($symbol)"
-            } else {
-                "标的条件提醒 · $name ($symbol)"
-            }
+            val thresholdText = String.format("%.2f", threshold)
+            val isChange = rule.optString("metric") == "change_pct"
+            val above = rule.optString("direction") == "above"
+            val title = if (english) "$name alert" else "$name 标的提醒"
             val summary = if (english) {
-                "$name · $priceText ($changeText)"
+                if (isChange) {
+                    if (observed < 0) {
+                        "Daily change ${String.format("%.2f", observed)}%"
+                    } else {
+                        "Daily change +${String.format("%.2f", observed)}%"
+                    }
+                } else {
+                    "Price $priceText, ${if (above) "above" else "below"} threshold $thresholdText"
+                }
             } else {
-                "$name · $priceText（$changeText）"
+                if (isChange) {
+                    if (observed < 0) {
+                        "当日跌幅为 ${String.format("%.2f", observed)}%"
+                    } else {
+                        "当日涨幅为 ${String.format("%.2f", observed)}%"
+                    }
+                } else {
+                    "现价 $priceText，${if (above) "高于" else "低于"}阈值 $thresholdText"
+                }
+            }
+            val relation = if (english) {
+                if (above) "above" else "below"
+            } else {
+                if (above) "高于" else "低于"
+            }
+            val condition = if (isChange) {
+                "$relation $thresholdText%"
+            } else {
+                "$relation $thresholdText"
             }
             val body = buildString {
-                if (english) {
-                    if (rule.optString("name").isNotBlank()) {
+                if (rule.optString("name").isNotBlank()) {
+                    if (english) {
                         append("**Rule**: ${rule.optString("name")}\n")
-                    }
-                    append("- Current price: $priceText\n")
-                    append("- Change: $changeText\n")
-                    append("- Data: ${quote.optString("freshness")} · ${quote.optString("as_of")}")
-                } else {
-                    if (rule.optString("name").isNotBlank()) {
+                    } else {
                         append("**规则**：${rule.optString("name")}\n")
                     }
+                }
+                if (english) {
+                    append("- Current price: $priceText\n")
+                    append("- Daily change: $changeText\n")
+                    append("- Trigger: $condition\n")
+                    append("- Data: ${quote.optString("freshness").ifBlank { "Quote" }}")
+                } else {
                     append("- 现价：$priceText\n")
                     append("- 涨跌幅：$changeText\n")
-                    append("- 数据：${quote.optString("freshness")} · ${quote.optString("as_of")}")
+                    append("- 触发条件：$condition\n")
+                    append("- 数据：${quote.optString("freshness").ifBlank { "行情" }}")
                 }
             }
             val inbox = state.optJSONArray("inbox") ?: JSONArray().also {
@@ -133,11 +165,13 @@ class AlertWorker(
                     .put("read_at", JSONObject.NULL)
                     .put("created_at", now.toString())
             )
-            postNotification(
-                rule.optString("name").ifBlank { instrument.optString("name") },
-                "${instrument.optString("name")} $observed"
-            )
             val channelIds = rule.optJSONArray("channel_ids") ?: JSONArray()
+            val wantsLocal = (0 until channelIds.length()).any {
+                channelIds.optInt(it) == LOCAL_CHANNEL_ID
+            }
+            if (wantsLocal) {
+                postNotification(title, summary, hitId, symbol)
+            }
             val channels = state.optJSONArray("channels") ?: JSONArray()
             for (channelIndex in 0 until channels.length()) {
                 val channel = channels.optJSONObject(channelIndex) ?: continue
@@ -146,11 +180,7 @@ class AlertWorker(
                     channelIds.optInt(it) == channel.optInt("id")
                 }
                 if (selected && channel.optString("type") != "local") {
-                    NotificationSender.send(
-                        channel,
-                        rule.optString("name").ifBlank { instrument.optString("name") },
-                        "${instrument.optString("name")} $observed"
-                    )
+                    NotificationSender.send(channel, title, summary)
                 }
             }
         }
@@ -174,7 +204,12 @@ class AlertWorker(
         }
     }
 
-    private fun postNotification(title: String, body: String) {
+    private fun postNotification(
+        title: String,
+        body: String,
+        messageId: Long,
+        symbol: String
+    ) {
         val manager = applicationContext.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(
@@ -185,17 +220,31 @@ class AlertWorker(
                 )
             )
         }
-        val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+        val notificationId = (messageId and 0x7fffffff).toInt()
+        val intent = Intent(applicationContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_MESSAGE_ID, messageId)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            applicationContext,
+            notificationId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(pendingIntent)
             .setAutoCancel(true)
-            .build()
-        manager.notify((System.currentTimeMillis() and 0x7fffffff).toInt(), notification)
+        if (symbol.isNotBlank()) builder.setSubText(symbol)
+        manager.notify(notificationId, builder.build())
     }
 
     companion object {
         const val UNIQUE_NAME = "crazygame-alert-scan"
+        const val LOCAL_CHANNEL_ID = 1
         private const val CHANNEL_ID = "crazygame_alerts"
     }
 }

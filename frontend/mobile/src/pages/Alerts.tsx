@@ -45,7 +45,7 @@ export function Alerts({
   const [channels, setChannels] = useState<NotifyChannel[]>([])
   const [loading, setLoading] = useState(true)
   const [inboxFilter, setInboxFilter] = useState<
-    'all' | 'alert' | 'diagnosis' | 'report' | 'system'
+    'all' | 'alert' | 'report' | 'system'
   >('all')
   const [tab, setTab] = useState<AlertTab>(initialTab)
   const [batchMenuOpen, setBatchMenuOpen] = useState(false)
@@ -56,6 +56,10 @@ export function Alerts({
   const naturalButtonRef = useRef<HTMLButtonElement>(null)
   const remoteChannels = useMemo(
     () => channels.filter((channel) => channel.type !== 'local'),
+    [channels]
+  )
+  const localChannelId = useMemo(
+    () => channels.find((channel) => channel.type === 'local')?.id,
     [channels]
   )
 
@@ -225,6 +229,7 @@ export function Alerts({
   }, [batchMenuOpen])
 
   function frequencyLabel(rule: AlertRule) {
+    if (rule.once) return t('alerts.frequencyOnce')
     if (rule.once_per_day) return t('alerts.frequencyDaily')
     if (rule.cooldown_minutes === 30) return t('alerts.frequency30m')
     if (rule.cooldown_minutes === 60) return t('alerts.frequency1h')
@@ -236,12 +241,17 @@ export function Alerts({
     const names = ids
       .map((id) => remoteChannels.find((channel) => channel.id === id)?.name)
       .filter((name): name is string => Boolean(name))
-    return names.length
-      ? t('alerts.appAndPush', { channels: names.join('、') })
+    const labels =
+      localChannelId !== undefined && ids.includes(localChannelId)
+        ? [t('common.localNotification'), ...names]
+        : names
+    return labels.length
+      ? t('alerts.appAndPush', { channels: labels.join('、') })
       : t('common.inAppOnly')
   }
 
   function pushFrequencyLabel(days: number) {
+    if (days === 0) return t('subscription.frequencyOnce')
     if (days === 2) return t('subscription.frequency2')
     if (days === 7) return t('subscription.frequency7')
     if (days === 30) return t('subscription.frequency30')
@@ -254,9 +264,14 @@ export function Alerts({
     const names = subscription.channel_ids
       .map((id) => remoteChannels.find((channel) => channel.id === id)?.name)
       .filter((name): name is string => Boolean(name))
-    if (!names.length) return t('common.inAppOnly')
+    const labels =
+      localChannelId !== undefined &&
+      subscription.channel_ids.includes(localChannelId)
+        ? [t('common.localNotification'), ...names]
+        : names
+    if (!labels.length) return t('common.inAppOnly')
     return t('alerts.pushWithFrequency', {
-      channels: names.join('、'),
+      channels: labels.join('、'),
       frequency: pushFrequencyLabel(subscription.frequency_days),
     })
   }
@@ -512,7 +527,6 @@ export function Alerts({
               {[
                 { key: 'all' as const, label: t('common.all') },
                 { key: 'alert' as const, label: t('alerts.groupAlerts') },
-                { key: 'diagnosis' as const, label: t('alerts.groupDiagnosis') },
                 { key: 'report' as const, label: t('alerts.groupReports') },
                 { key: 'system' as const, label: t('alerts.groupSystem') },
               ].map((filter) => (

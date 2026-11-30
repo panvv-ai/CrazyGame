@@ -285,15 +285,12 @@ describe('PortfoliosPage', () => {
     mockAll()
     renderPage()
 
-    const now = new Date()
-    const iso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
-      2,
-      '0'
-    )}-01`
-
     fireEvent.click(await screen.findByTestId('open-trade'))
     fireEvent.click(screen.getByTestId('trade-date'))
-    fireEvent.click(document.querySelector(`[data-iso="${iso}"]`) as Element)
+    const target = document.querySelector('[data-iso]') as HTMLElement | null
+    expect(target).not.toBeNull()
+    const iso = target!.getAttribute('data-iso')!
+    fireEvent.click(target!)
 
     await waitFor(() => {
       expect(screen.getByTestId('trade-date').textContent).toContain(iso)

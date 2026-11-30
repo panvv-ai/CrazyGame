@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.OpenableColumns
@@ -247,7 +249,7 @@ class NativeBridge(
     }
 
     @JavascriptInterface
-    fun notify(title: String, body: String) {
+    fun notify(title: String, body: String, messageId: String) {
         val manager = activity.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 33 &&
             activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
@@ -264,14 +266,29 @@ class NativeBridge(
             description = activity.getString(R.string.notification_channel_description)
         }
         manager.createNotificationChannel(channel)
+        val notificationId = (System.currentTimeMillis() and 0x7fffffff).toInt()
+        val targetMessage = messageId.toLongOrNull() ?: 0L
+        val intent = Intent(activity, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (targetMessage > 0) {
+                putExtra(MainActivity.EXTRA_MESSAGE_ID, targetMessage)
+            }
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            activity,
+            notificationId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val notification = NotificationCompat.Builder(activity, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(pendingIntent)
             .setAutoCancel(true)
             .build()
-        manager.notify((System.currentTimeMillis() and 0x7fffffff).toInt(), notification)
+        manager.notify(notificationId, notification)
     }
 
     @JavascriptInterface

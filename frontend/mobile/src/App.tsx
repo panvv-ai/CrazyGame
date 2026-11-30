@@ -176,6 +176,59 @@ export default function App() {
     setAlertTab('messages')
   }, [])
 
+  useEffect(() => {
+    function showMessage(id: number) {
+      reloadMobileState()
+      api
+        .inbox()
+        .then((payload) => {
+          const message = payload.items.find((item) => item.id === id)
+          setTab('alerts')
+          setStack([])
+          setAlertTab('messages')
+          if (!message) return
+          setModal({ type: 'message', message })
+          if (!message.read_at) {
+            api
+              .markRead(id)
+              .then(() => refreshUnread())
+              .catch(() => undefined)
+          }
+        })
+        .catch(() => undefined)
+    }
+
+    const onOpenMessage = (event: Event) => {
+      const id = Number((event as CustomEvent<{ id?: number }>).detail?.id)
+      if (Number.isFinite(id) && id > 0) showMessage(id)
+    }
+    const onOpenAlerts = () => {
+      reloadMobileState()
+      bump()
+      openMessages()
+    }
+
+    const pendingWindow = window as Window & {
+      __crazygamePendingMessage?: number
+      __crazygamePendingAlerts?: boolean
+    }
+    if (pendingWindow.__crazygamePendingMessage) {
+      const id = pendingWindow.__crazygamePendingMessage
+      delete pendingWindow.__crazygamePendingMessage
+      showMessage(id)
+    } else if (pendingWindow.__crazygamePendingAlerts) {
+      delete pendingWindow.__crazygamePendingAlerts
+      onOpenAlerts()
+    }
+
+    window.addEventListener('crazygame:open-message', onOpenMessage)
+    window.addEventListener('crazygame:open-alerts', onOpenAlerts)
+    return () => {
+      window.removeEventListener('crazygame:open-message', onOpenMessage)
+      window.removeEventListener('crazygame:open-alerts', onOpenAlerts)
+    }
+  }, [bump, openMessages, refreshUnread])
+
   let page: ReactElement
   if (view.view === 'portfolioDetail') {
     page = (

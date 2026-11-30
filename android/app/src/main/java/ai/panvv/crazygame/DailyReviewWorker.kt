@@ -2,7 +2,9 @@ package ai.panvv.crazygame
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
@@ -52,17 +54,27 @@ class DailyReviewWorker(
             (now.hour > 16 || (now.hour == 16 && now.minute >= 30)) &&
             state.optString("portfolio_report_reminded_on") != tradeDate
         ) {
-            val english = settings.optString("language", "zh-CN").startsWith("en")
-            postNotification(
-                if (english) "Daily portfolio reports" else "今日组合日报",
-                if (english) {
-                    "Open CrazyGame to generate today's portfolio reports."
-                } else {
-                    "打开 CrazyGame 查看今日组合日报。"
-                }
-            )
-            state.put("portfolio_report_reminded_on", tradeDate)
-            store.writeState(state.toString())
+            val wantsLocal = missingReports.any { portfolio ->
+                portfolio.optBoolean("report_push_enabled", false) &&
+                    (portfolio.optJSONArray("report_push_channel_ids")?.let { ids ->
+                        (0 until ids.length()).any { ids.optInt(it) == LOCAL_CHANNEL_ID }
+                    } == true)
+            }
+            if (wantsLocal) {
+                val english = settings.optString("language", "zh-CN").startsWith("en")
+                val names = missingReports.joinToString("、") { it.optString("name") }
+                postNotification(
+                    if (english) "Daily portfolio reports" else "今日组合日报",
+                    if (english) {
+                        "Reports for $names are ready. Open CrazyGame to view them."
+                    } else {
+                        "$names 的日报待生成，打开 CrazyGame 查看。"
+                    },
+                    true
+                )
+                state.put("portfolio_report_reminded_on", tradeDate)
+                store.writeState(state.toString())
+            }
         }
 
         if (!settings.optBoolean("daily_review_enabled", true)) return Result.success()
@@ -161,7 +173,7 @@ class DailyReviewWorker(
             .put("created_at", Instant.now().toString())
         reviews.put(review)
         store.writeState(state.toString())
-        postNotification(title, content.take(180))
+        postNotification(title, content.take(180), false)
         sendRemote(settings, title, content.take(500), state)
         return Result.success()
     }
@@ -179,7 +191,7 @@ class DailyReviewWorker(
         }
     }
 
-    private fun postNotification(title: String, body: String) {
+    private fun postNotification(title: String, body: String, openAlerts: Boolean) {
         val manager = applicationContext.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(
@@ -190,13 +202,27 @@ class DailyReviewWorker(
                 )
             )
         }
+        val notificationId = (System.currentTimeMillis() and 0x7fffffff).toInt()
+        val intent = Intent(applicationContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (openAlerts) {
+                putExtra(MainActivity.EXTRA_OPEN_ALERTS, true)
+            }
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            applicationContext,
+            notificationId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         manager.notify(
-            (System.currentTimeMillis() and 0x7fffffff).toInt(),
+            notificationId,
             NotificationCompat.Builder(applicationContext, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setContentIntent(pendingIntent)
                 .setAutoCancel(true)
                 .build()
         )
@@ -204,6 +230,7 @@ class DailyReviewWorker(
 
     companion object {
         const val UNIQUE_NAME = "crazygame-daily-review"
+        const val LOCAL_CHANNEL_ID = 1
         private const val CHANNEL_ID = "crazygame_alerts"
     }
 }

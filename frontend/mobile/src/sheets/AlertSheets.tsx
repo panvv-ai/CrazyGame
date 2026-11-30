@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { ChevronDown, Lock, Pencil, Trash2 } from 'lucide-react'
 
 import { api } from '../../../src/crazygame/api'
+import { nativeBridge } from '../../../src/crazygame/native'
 import type {
   AlertRule,
   NotifyChannel,
@@ -11,9 +12,9 @@ import type {
 import { Chip, MarketTag, Segmented, Sheet } from '../components/ui'
 import { useMobile } from '../context'
 
-type Frequency = 'daily' | '30m' | '1h' | '6h' | 'custom'
+type Frequency = 'once' | 'daily' | '30m' | '1h' | '6h' | 'custom'
 
-const FREQUENCY_MINUTES: Record<Exclude<Frequency, 'custom'>, number> = {
+const FREQUENCY_MINUTES: Record<Exclude<Frequency, 'custom' | 'once'>, number> = {
   daily: 1440,
   '30m': 30,
   '1h': 60,
@@ -21,6 +22,7 @@ const FREQUENCY_MINUTES: Record<Exclude<Frequency, 'custom'>, number> = {
 }
 
 function ruleFrequency(rule: AlertRule): Frequency {
+  if (rule.once) return 'once'
   if (rule.once_per_day) return 'daily'
   if (rule.cooldown_minutes === 30) return '30m'
   if (rule.cooldown_minutes === 60) return '1h'
@@ -43,6 +45,7 @@ export function AlertFormSheet({
   const { notify } = useMobile()
   const [watchlist, setWatchlist] = useState<WatchlistItem[]>([])
   const [channels, setChannels] = useState<NotifyChannel[]>([])
+  const [localChannel, setLocalChannel] = useState<NotifyChannel | null>(null)
   const [instrumentId, setInstrumentId] = useState<number | ''>(
     rule?.instrument_id ?? presetInstrumentId ?? ''
   )
@@ -69,9 +72,20 @@ export function AlertFormSheet({
           current === '' && items[0] ? items[0].instrument_id : current
         )
         const remote = channelPayload.items.filter((item) => item.type !== 'local')
+        const local = channelPayload.items.find((item) => item.type === 'local') ?? null
         setChannels(remote)
-        const known = new Set(remote.map((item) => item.id))
-        setChannelIds((current) => current.filter((id) => known.has(id)))
+        setLocalChannel(local)
+        const known = new Set([
+          ...remote.map((item) => item.id),
+          ...(local ? [local.id] : []),
+        ])
+        setChannelIds((current) => {
+          const filtered = current.filter((id) => known.has(id))
+          if (!rule && local && !filtered.includes(local.id)) {
+            return [...filtered, local.id]
+          }
+          return filtered
+        })
       })
       .catch(() => undefined)
     return () => {
@@ -83,21 +97,34 @@ export function AlertFormSheet({
     (channel) => channelIds.includes(channel.id) && !channel.enabled
   )
 
-  function toggleChannel(id: number) {
-    setChannelIds((current) =>
-      current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
-    )
+  function toggleChannel(id: number, requestPermission = false) {
+    const next = channelIds.includes(id)
+      ? channelIds.filter((item) => item !== id)
+      : [...channelIds, id]
+    setChannelIds(next)
+    if (requestPermission && next.includes(id)) {
+      nativeBridge()?.requestNotificationPermission()
+    }
   }
 
   function frequencyPayload() {
+    if (frequency === 'once') {
+      return {
+        once: true,
+        once_per_day: false,
+        cooldown_minutes: 0,
+      }
+    }
     if (frequency === 'custom' && rule) {
       return {
+        once: false,
         once_per_day: rule.once_per_day,
         cooldown_minutes: rule.cooldown_minutes,
       }
     }
     const preset = frequency === 'custom' ? 'daily' : frequency
     return {
+      once: false,
       once_per_day: preset === 'daily',
       cooldown_minutes: FREQUENCY_MINUTES[preset],
     }
@@ -115,6 +142,9 @@ export function AlertFormSheet({
     setSaving(true)
     setError('')
     try {
+      if (localChannel && channelIds.includes(localChannel.id)) {
+        nativeBridge()?.requestNotificationPermission()
+      }
       if (rule) {
         await api.updateAlert(rule.id, {
           metric,
@@ -240,6 +270,7 @@ export function AlertFormSheet({
               value={frequency}
               onChange={(event) => setFrequency(event.target.value as Frequency)}
             >
+              <option value="once">{t('alerts.frequencyOnce')}</option>
               <option value="daily">{t('alerts.frequencyDaily')}</option>
               <option value="30m">{t('alerts.frequency30m')}</option>
               <option value="1h">{t('alerts.frequency1h')}</option>
@@ -260,6 +291,15 @@ export function AlertFormSheet({
               <Lock size={12} />
               {t('common.inAppOnly')}
             </span>
+            {localChannel ? (
+              <Chip
+                active={channelIds.includes(localChannel.id)}
+                disabled={!localChannel.enabled}
+                onClick={() => toggleChannel(localChannel.id, true)}
+              >
+                {t('common.localNotification')}
+              </Chip>
+            ) : null}
             {channels.map((channel) => (
               <Chip
                 key={channel.id}
