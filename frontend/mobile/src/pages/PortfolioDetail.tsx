@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   ArrowLeftRight,
@@ -22,6 +22,7 @@ import type {
 } from '../../../src/crazygame/types'
 import {
   ChartAxis,
+  Chip,
   LineChart,
   MarketTag,
   PageHeader,
@@ -48,6 +49,13 @@ export function PortfolioDetail({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [expanded, setExpanded] = useState(false)
+  const [tradeSide, setTradeSide] = useState<'all' | 'buy' | 'sell'>('all')
+  const [tradeInstrument, setTradeInstrument] = useState<'all' | number>('all')
+
+  useEffect(() => {
+    setTradeSide('all')
+    setTradeInstrument('all')
+  }, [portfolioId])
 
   useEffect(() => {
     let active = true
@@ -91,6 +99,30 @@ export function PortfolioDetail({
 
   const title = detail?.name ?? t('portfolios.title')
   const tone = (detail?.total_pnl_pct ?? 0) >= 0 ? 'up' : 'down'
+
+  const sortedTrades = useMemo(
+    () =>
+      detail
+        ? [...detail.trades].sort(
+            (a, b) => b.trade_date.localeCompare(a.trade_date) || b.id - a.id
+          )
+        : [],
+    [detail]
+  )
+  const tradeInstruments = useMemo(() => {
+    const seen = new Map<number, string>()
+    for (const trade of sortedTrades) {
+      if (!seen.has(trade.instrument_id)) {
+        seen.set(trade.instrument_id, trade.name)
+      }
+    }
+    return [...seen.entries()] as Array<[number, string]>
+  }, [sortedTrades])
+  const filteredTrades = sortedTrades.filter(
+    (trade) =>
+      (tradeSide === 'all' || trade.side === tradeSide) &&
+      (tradeInstrument === 'all' || trade.instrument_id === tradeInstrument)
+  )
 
   return (
     <>
@@ -266,27 +298,78 @@ export function PortfolioDetail({
 
             <section className="section">
               <SectionHead
-                title={t('portfolios.recentTrades')}
+                title={t('mobile.tradeHistory')}
                 subtitle={t('portfolios.tradeHint')}
               />
-              <div className="card" style={{ padding: '4px 14px' }}>
-                {detail.trades.length ? (
-                  detail.trades.slice(0, 5).map((trade) => (
-                    <div className="trade-row" key={trade.id}>
-                      <span className="d">{trade.trade_date}</span>
-                      <span className={`side ${trade.side}`}>
-                        {trade.side === 'buy' ? t('portfolios.buy') : t('portfolios.sell')}
-                      </span>
-                      <span className="name">{trade.name}</span>
-                      <span className="amt">
-                        {formatMoney(trade.amount, detail.currency, language)}
-                      </span>
+              {sortedTrades.length ? (
+                <>
+                  <div className="trade-filters">
+                    <div className="chip-row">
+                      <Chip
+                        active={tradeSide === 'all'}
+                        onClick={() => setTradeSide('all')}
+                      >
+                        {t('common.all')}
+                      </Chip>
+                      <Chip
+                        active={tradeSide === 'buy'}
+                        onClick={() => setTradeSide('buy')}
+                      >
+                        {t('portfolios.buy')}
+                      </Chip>
+                      <Chip
+                        active={tradeSide === 'sell'}
+                        onClick={() => setTradeSide('sell')}
+                      >
+                        {t('portfolios.sell')}
+                      </Chip>
                     </div>
-                  ))
-                ) : (
+                    {tradeInstruments.length > 1 ? (
+                      <div className="chip-row">
+                        <Chip
+                          active={tradeInstrument === 'all'}
+                          onClick={() => setTradeInstrument('all')}
+                        >
+                          {t('mobile.allInstruments')}
+                        </Chip>
+                        {tradeInstruments.map(([id, name]) => (
+                          <Chip
+                            key={id}
+                            active={tradeInstrument === id}
+                            onClick={() => setTradeInstrument(id)}
+                          >
+                            {name}
+                          </Chip>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                  <div className="card trade-history">
+                    {filteredTrades.length ? (
+                      filteredTrades.map((trade) => (
+                        <div className="trade-row" key={trade.id}>
+                          <span className="d">{trade.trade_date}</span>
+                          <span className={`side ${trade.side}`}>
+                            {trade.side === 'buy'
+                              ? t('portfolios.buy')
+                              : t('portfolios.sell')}
+                          </span>
+                          <span className="name">{trade.name}</span>
+                          <span className="amt">
+                            {formatMoney(trade.amount, detail.currency, language)}
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <p className="loading-line">{t('mobile.noMatchingTrades')}</p>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div className="card">
                   <p className="loading-line">{t('mobile.noTrades')}</p>
-                )}
-              </div>
+                </div>
+              )}
             </section>
 
             <section className="section">

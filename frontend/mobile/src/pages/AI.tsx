@@ -176,7 +176,14 @@ export function AI({
       })
     }
     if (event.type === 'error') {
-      setError(typeof event.message === 'string' ? event.message : t('common.unknownError'))
+      const code = typeof event.code === 'string' ? event.code : ''
+      setError(
+        code === 'ai_empty_answer'
+          ? t('mobile.aiEmptyAnswer')
+          : typeof event.message === 'string'
+            ? event.message
+            : t('common.unknownError')
+      )
     }
   }
 

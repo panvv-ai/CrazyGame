@@ -240,6 +240,7 @@ export const api = {
       input_mode: 'amount' | 'shares'
       amount?: number | null
       quantity?: number | null
+      price?: number | null
       note?: string
     }
   ) =>

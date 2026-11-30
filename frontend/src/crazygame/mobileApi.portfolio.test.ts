@@ -267,4 +267,58 @@ describe('mobile local portfolio API', () => {
     )
     expect(reordered.items.map((item) => item.id)).toEqual([second.id, first.id])
   })
+
+  it('uses an optional fill price and restricts the trade date', async () => {
+    const created = await request<PortfolioDetail>('/portfolios', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: '价格测试',
+        description: '',
+        capital: 50000,
+        instrument_ids: [],
+      }),
+    })
+    const trade = await request<PortfolioTrade>(
+      `/portfolios/${created.id}/trades`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          instrument_id: 1,
+          side: 'buy',
+          trade_date: '2026-01-03',
+          input_mode: 'amount',
+          amount: 2000,
+          price: 80,
+        }),
+      }
+    )
+    expect(trade.price).toBe(80)
+    expect(trade.quantity).toBeCloseTo(25)
+
+    await expect(
+      request(`/portfolios/${created.id}/trades`, {
+        method: 'POST',
+        body: JSON.stringify({
+          instrument_id: 1,
+          side: 'buy',
+          trade_date: '2999-01-01',
+          input_mode: 'amount',
+          amount: 1000,
+        }),
+      })
+    ).rejects.toThrow('future_trade_date')
+
+    await expect(
+      request(`/portfolios/${created.id}/trades`, {
+        method: 'POST',
+        body: JSON.stringify({
+          instrument_id: 1,
+          side: 'buy',
+          trade_date: '2000-01-01',
+          input_mode: 'amount',
+          amount: 1000,
+        }),
+      })
+    ).rejects.toThrow('trade_date_too_old')
+  })
 })

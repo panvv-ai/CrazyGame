@@ -123,6 +123,19 @@ export default function App() {
     }
   }, [modal])
 
+  useEffect(() => {
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target
+      if (!(target instanceof HTMLElement)) return
+      if (!/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return
+      window.setTimeout(() => {
+        target.scrollIntoView({ block: 'center', behavior: 'auto' })
+      }, 260)
+    }
+    document.addEventListener('focusin', onFocusIn)
+    return () => document.removeEventListener('focusin', onFocusIn)
+  }, [])
+
   const openModal = useCallback((next: ModalState) => setModal(next), [])
   const closeModal = useCallback(() => setModal(null), [])
 

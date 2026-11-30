@@ -836,6 +836,14 @@ button:focus-visible { outline: none; }
 
 .trade-row { display: flex; align-items: center; gap: 9px; padding: 9px 0; font-size: 11.5px; }
 .trade-row + .trade-row { border-top: 1px solid var(--line); }
+.trade-filters { display: grid; gap: 7px; margin-bottom: 9px; }
+.trade-history {
+  max-height: 320px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 14px;
+  -webkit-overflow-scrolling: touch;
+}
 .trade-row .d { font-family: var(--font-data); font-size: 9.5px; color: var(--faint); width: 58px; flex: none; }
 .trade-row .side { flex: none; height: 18px; padding: 0 6px; border-radius: 4px; font-size: 9px; display: grid; place-items: center; }
 .trade-row .side.buy { color: oklch(84% 0.12 20); background: oklch(73% 0.18 18 / .12); }
@@ -1242,7 +1250,7 @@ body {
 .mobile-app {
   position: relative;
   width: 100%;
-  height: 100dvh;
+  height: 100%;
   overflow: hidden;
   isolation: isolate;
   -webkit-user-select: none;

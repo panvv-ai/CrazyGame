@@ -41,11 +41,24 @@ interface StagedTrade {
   amount: string
   shares: string
   price: number | null
+  unitPrice: string
   date: string
 }
 
+function localDate(date = new Date()) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate()
+  ).padStart(2, '0')}`
+}
+
 function today() {
-  return new Date().toISOString().slice(0, 10)
+  return localDate()
+}
+
+function oneYearAgo() {
+  const date = new Date()
+  date.setFullYear(date.getFullYear() - 1)
+  return localDate(date)
 }
 
 export function TradeSheet({
@@ -71,6 +84,7 @@ export function TradeSheet({
   const [shares, setShares] = useState('')
   const [date, setDate] = useState(today())
   const [price, setPrice] = useState<number | null>(null)
+  const [unitPrice, setUnitPrice] = useState('')
   const [staged, setStaged] = useState<StagedTrade[]>([])
   const [pickerOpen, setPickerOpen] = useState(false)
   const [pickerQuery, setPickerQuery] = useState('')
@@ -219,24 +233,32 @@ export function TradeSheet({
       ? t('portfolios.unitFund')
       : t('portfolios.unitStock')
 
+  const effectivePrice = useMemo(() => {
+    if (unitPrice.trim()) {
+      const value = Number(unitPrice)
+      return Number.isFinite(value) && value > 0 ? value : null
+    }
+    return price
+  }, [unitPrice, price])
+
   const previewQuantity = useMemo(() => {
     if (mode === 'shares') {
       const value = Number(shares)
       return Number.isFinite(value) && value > 0 ? value : null
     }
     const value = Number(amount)
-    if (!Number.isFinite(value) || value <= 0 || !price) return null
-    return value / price
-  }, [mode, shares, amount, price])
+    if (!Number.isFinite(value) || value <= 0 || !effectivePrice) return null
+    return value / effectivePrice
+  }, [mode, shares, amount, effectivePrice])
 
   const tradeAmountValue = useMemo(() => {
     if (mode === 'amount') {
       const value = Number(amount)
       return Number.isFinite(value) && value > 0 ? value : null
     }
-    if (previewQuantity == null || !price) return null
-    return previewQuantity * price
-  }, [mode, amount, previewQuantity, price])
+    if (previewQuantity == null || !effectivePrice) return null
+    return previewQuantity * effectivePrice
+  }, [mode, amount, previewQuantity, effectivePrice])
 
   const cashCovers =
     side === 'buy' && tradeAmountValue != null && detail
@@ -272,6 +294,7 @@ export function TradeSheet({
     setMode('amount')
     setAmount('')
     setShares('')
+    setUnitPrice('')
     setDate(today())
   }
 
@@ -291,6 +314,7 @@ export function TradeSheet({
       amount,
       shares,
       price,
+      unitPrice,
       date,
     }
   }
@@ -347,6 +371,7 @@ export function TradeSheet({
           input_mode: draft.mode,
           amount: draft.mode === 'amount' ? Number(draft.amount) : undefined,
           quantity: draft.mode === 'shares' ? Number(draft.shares) : undefined,
+          price: draft.unitPrice.trim() ? Number(draft.unitPrice) : undefined,
         })
         submitted += 1
       }
@@ -424,6 +449,17 @@ export function TradeSheet({
           </div>
 
           <div className="field">
+            <label>{t('portfolios.dateLabel')}</label>
+            <input
+              type="date"
+              value={date}
+              min={oneYearAgo()}
+              max={today()}
+              onChange={(event) => setDate(event.target.value)}
+            />
+          </div>
+
+          <div className="field">
             <label>{t('portfolios.directionLabel')}</label>
             <div className="dir-grid">
               <button
@@ -492,12 +528,14 @@ export function TradeSheet({
           </div>
 
           <div className="field">
-            <label>{t('portfolios.dateLabel')}</label>
+            <label>{t('portfolios.unitPriceLabel')}</label>
             <input
-              type="date"
-              value={date}
-              onChange={(event) => setDate(event.target.value)}
+              inputMode="decimal"
+              placeholder={price != null ? price.toFixed(2) : '0.00'}
+              value={unitPrice}
+              onChange={(event) => setUnitPrice(event.target.value)}
             />
+            <span className="amount-hint">{t('portfolios.unitPriceHint')}</span>
           </div>
 
           <div className="capital-strip">
@@ -551,14 +589,19 @@ export function TradeSheet({
 
           <div className="trade-summary">
             <span className="line">
-              {previewQuantity != null && price != null
-                ? t('portfolios.estFill', {
-                    date,
-                    price: price.toFixed(2),
-                    side: side === 'buy' ? t('portfolios.buy') : t('portfolios.sell'),
-                    qty: previewQuantity.toFixed(2),
-                    unit: shareUnit,
-                  })
+              {previewQuantity != null && effectivePrice != null
+                ? t(
+                    unitPrice.trim()
+                      ? 'portfolios.estFillCustom'
+                      : 'portfolios.estFill',
+                    {
+                      date,
+                      price: effectivePrice.toFixed(2),
+                      side: side === 'buy' ? t('portfolios.buy') : t('portfolios.sell'),
+                      qty: previewQuantity.toFixed(2),
+                      unit: shareUnit,
+                    }
+                  )
                 : t('mobile.tradeEmpty')}
             </span>
             {side === 'buy' && cashCovers != null ? (

@@ -82,16 +82,10 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            setOnApplyWindowInsetsListener { view, insets ->
-                val bars = insets.getInsets(
-                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
-                )
-                (view.layoutParams as? ViewGroup.MarginLayoutParams)?.let { params ->
-                    params.setMargins(bars.left, bars.top, bars.right, bars.bottom)
-                    view.layoutParams = params
-                }
-                insets
-            }
+        }
+        window.decorView.setOnApplyWindowInsetsListener { _, insets ->
+            applyWebViewInsets(webView, insets)
+            insets
         }
         setContentView(
             webView,
@@ -108,6 +102,22 @@ class MainActivity : Activity() {
             }
         }
         webView.loadUrl("file:///android_asset/web/index.html#/")
+    }
+
+    private fun applyWebViewInsets(view: android.view.View, insets: WindowInsets) {
+        val bars = insets.getInsets(
+            WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+        )
+        val ime = insets.getInsets(WindowInsets.Type.ime())
+        (view.layoutParams as? ViewGroup.MarginLayoutParams)?.let { params ->
+            params.setMargins(
+                bars.left,
+                bars.top,
+                bars.right,
+                maxOf(bars.bottom, ime.bottom)
+            )
+            view.layoutParams = params
+        }
     }
 
     override fun onBackPressed() {

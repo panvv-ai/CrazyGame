@@ -207,11 +207,14 @@ class NativeBridge(
                             val data = line.removePrefix("data:").trim()
                             if (data == "[DONE]") break
                             val parsed = runCatching { JSONObject(data) }.getOrNull() ?: continue
-                            val content = parsed.optJSONArray("choices")
+                            val delta = parsed.optJSONArray("choices")
                                 ?.optJSONObject(0)
                                 ?.optJSONObject("delta")
-                                ?.optString("content")
-                                .orEmpty()
+                            val content = if (delta != null && !delta.isNull("content")) {
+                                delta.optString("content")
+                            } else {
+                                ""
+                            }
                             if (content.isNotEmpty()) {
                                 emitted = true
                                 emitAi(

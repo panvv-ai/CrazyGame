@@ -1160,8 +1160,26 @@ async function addPortfolioTrade(
   if (!/^\d{4}-\d{2}-\d{2}$/.test(tradeDate) || Number.isNaN(Date.parse(`${tradeDate}T00:00:00Z`))) {
     throw new Error('invalid_trade_date')
   }
+  const today = new Date()
+  const earliest = new Date(today)
+  earliest.setFullYear(earliest.getFullYear() - 1)
+  const localDate = (date: Date) =>
+    `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+      date.getDate()
+    ).padStart(2, '0')}`
+  if (tradeDate > localDate(today)) throw new Error('future_trade_date')
+  if (tradeDate < localDate(earliest)) throw new Error('trade_date_too_old')
   const cache = newMarketCache()
   const priced = await priceForTradeDate(state, instrument, tradeDate, cache)
+  const overridePrice =
+    body.price == null || body.price === '' ? null : Number(body.price)
+  if (
+    overridePrice != null &&
+    (!Number.isFinite(overridePrice) || overridePrice <= 0)
+  ) {
+    throw new Error('invalid_trade_price')
+  }
+  const tradePrice = overridePrice ?? priced.price
   const side = body.side === 'sell' ? 'sell' : 'buy'
   const inputMode = body.input_mode === 'shares' ? 'shares' : 'amount'
   const amount = body.amount == null ? null : Number(body.amount)
@@ -1170,12 +1188,12 @@ async function addPortfolioTrade(
   let resolvedAmount = 0
   if (inputMode === 'amount') {
     if (!amount || amount <= 0) throw new Error('amount_required')
-    resolvedQuantity = amount / priced.price
+    resolvedQuantity = amount / tradePrice
     resolvedAmount = amount
   } else {
     if (!quantity || quantity <= 0) throw new Error('quantity_required')
     resolvedQuantity = quantity
-    resolvedAmount = resolvedQuantity * priced.price
+    resolvedAmount = resolvedQuantity * tradePrice
   }
 
   const candidate: TradeLike = {
@@ -1184,7 +1202,7 @@ async function addPortfolioTrade(
     trade_date: tradeDate,
     quantity: resolvedQuantity,
     amount: resolvedAmount,
-    price: priced.price,
+    price: tradePrice,
   }
   try {
     positionsFromTrades([...existing.map(tradeLike), candidate])
@@ -1201,7 +1219,7 @@ async function addPortfolioTrade(
     input_mode: inputMode,
     quantity: resolvedQuantity,
     amount: resolvedAmount,
-    price: priced.price,
+    price: tradePrice,
     note: String(body.note ?? ''),
     priced_at: priced.pricedAt,
     created_at: new Date().toISOString(),
@@ -2706,10 +2724,12 @@ export async function mobileChatStream(
             },
           ]
         : []),
-      ...session.messages.map((message) => ({
-        role: message.role,
-        content: message.content,
-      })),
+      ...session.messages
+        .filter((message) => message.content.trim().length > 0)
+        .map((message) => ({
+          role: message.role,
+          content: message.content,
+        })),
     ],
     (event) => {
       if (event.type === 'delta' && event.content) {
@@ -2723,6 +2743,10 @@ export async function mobileChatStream(
     signal,
     state.settings.ai
   )
+  if (!content.trim()) {
+    onEvent({ type: 'error', code: 'ai_empty_answer' })
+    return
+  }
   session.messages.push({
     id: `local-${Date.now()}-assistant`,
     role: 'assistant',
