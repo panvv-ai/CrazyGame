@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import {
   Blocks,
   Check,
   ChevronDown,
   FileText,
+  Maximize2,
   Search,
   Send,
   Settings,
@@ -22,6 +24,7 @@ import type {
   WatchlistItem,
 } from '../../../src/crazygame/types'
 import {
+  FullSheet,
   MarketTag,
   PageHeader,
   Sheet,
@@ -70,7 +73,13 @@ export function AI({
   const [error, setError] = useState('')
   const [contextOpen, setContextOpen] = useState(false)
   const [contextQuery, setContextQuery] = useState('')
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editorDraft, setEditorDraft] = useState('')
+  const [canExpand, setCanExpand] = useState(false)
+  const [resizeTick, setResizeTick] = useState(0)
   const threadRef = useRef<HTMLDivElement>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const mirrorRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     let active = true
@@ -187,8 +196,8 @@ export function AI({
     }
   }
 
-  async function send() {
-    const text = draft.trim()
+  async function send(value: string = draft) {
+    const text = value.trim()
     if (!text || !context || busy) return
     setBusy(true)
     setError('')
@@ -257,6 +266,31 @@ export function AI({
     : context.kind === 'portfolio'
       ? t('ai.placeholderPortfolio')
       : t('ai.placeholderInstrument')
+
+  useLayoutEffect(() => {
+    const textarea = textareaRef.current
+    if (!textarea) return
+    const lineHeight =
+      parseFloat(window.getComputedStyle(textarea).lineHeight) || 19.5
+    const maxHeight = lineHeight * 5
+    let contentHeight: number
+    if (draft) {
+      textarea.style.height = '0px'
+      contentHeight = textarea.scrollHeight
+    } else {
+      contentHeight = mirrorRef.current?.scrollHeight ?? lineHeight
+    }
+    const height = Math.min(maxHeight, Math.max(lineHeight, contentHeight))
+    textarea.style.height = `${height}px`
+    textarea.style.overflowY = contentHeight > maxHeight ? 'auto' : 'hidden'
+    setCanExpand(Boolean(draft.trim()) && contentHeight > lineHeight * 1.5)
+  }, [draft, composerPlaceholder, canExpand, resizeTick])
+
+  useEffect(() => {
+    const onResize = () => setResizeTick((value) => value + 1)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
   const filteredPortfolios = useMemo(
     () =>
       portfolios.filter((portfolio) =>
@@ -358,7 +392,6 @@ export function AI({
         ) : (
           <div className="ai-empty">
             <div className="orb" />
-            <h3>{t('ai.emptyThread')}</h3>
             <p>{emptyHint}</p>
           </div>
         )}
@@ -366,14 +399,31 @@ export function AI({
 
       {needsSetup ? null : (
         <div className="ai-composer">
-          <div className="composer-deck">
+          <div className={`composer-deck${canExpand ? ' has-expand' : ''}`}>
             <textarea
+              ref={textareaRef}
               rows={1}
               value={draft}
               placeholder={composerPlaceholder}
               onChange={(event) => setDraft(event.target.value)}
               aria-label={t('ai.placeholder')}
             />
+            <div ref={mirrorRef} className="composer-mirror" aria-hidden="true">
+              {composerPlaceholder}
+            </div>
+            {canExpand ? (
+              <button
+                type="button"
+                className="composer-expand"
+                onClick={() => {
+                  setEditorDraft(draft)
+                  setEditorOpen(true)
+                }}
+                aria-label={t('ai.expandEditor')}
+              >
+                <Maximize2 size={14} />
+              </button>
+            ) : null}
           </div>
           <button
             type="button"
@@ -498,6 +548,48 @@ export function AI({
           ) : null}
         </Sheet>
       ) : null}
+
+      {editorOpen
+        ? createPortal(
+            <FullSheet
+              title={t('ai.editQuery')}
+              subtitle={context?.name ?? t('ai.contexts')}
+              onClose={() => setEditorOpen(false)}
+              footer={
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setEditorOpen(false)}
+                  >
+                    {t('common.cancel')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={!editorDraft.trim() || busy}
+                    onClick={() => {
+                      setEditorOpen(false)
+                      void send(editorDraft)
+                    }}
+                  >
+                    {t('ai.send')}
+                  </button>
+                </>
+              }
+            >
+              <textarea
+                className="ai-editor-textarea"
+                autoFocus
+                value={editorDraft}
+                placeholder={composerPlaceholder}
+                onChange={(event) => setEditorDraft(event.target.value)}
+                aria-label={t('ai.editQuery')}
+              />
+            </FullSheet>,
+            document.body
+          )
+        : null}
     </div>
   )
 }

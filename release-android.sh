@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Build a signed Android release APK and AAB, keep only the latest copies and
 # publish the APK to GitHub Releases.
-#
 # Usage: ./release-android.sh <version>   e.g. ./release-android.sh 1.2.0
 set -euo pipefail
 
@@ -67,14 +66,8 @@ find "$DIST" -maxdepth 1 -type f \
   -delete
 APK="$DIST/CrazyGame-v$VERSION.apk"
 AAB="$DIST/CrazyGame-v$VERSION.aab"
-CHECKSUM="$APK.sha256"
 cp "$APP" "$APK"
 cp "$BUNDLE" "$AAB"
-(
-  cd "$DIST"
-  shasum -a 256 "CrazyGame-v$VERSION.apk" > "CrazyGame-v$VERSION.apk.sha256"
-  shasum -a 256 "CrazyGame-v$VERSION.aab" > "CrazyGame-v$VERSION.aab.sha256"
-)
 echo "$APK"
 echo "$AAB"
 
@@ -99,9 +92,9 @@ NOTES="CrazyGame Android $VERSION
 - Version name: $VERSION
 - Built from $(git rev-parse --short HEAD)"
 if gh release view "$TAG" >/dev/null 2>&1; then
-  gh release upload "$TAG" "$APK" "$CHECKSUM" --clobber
+  gh release upload "$TAG" "$APK" --clobber
 else
-  gh release create "$TAG" "$APK" "$CHECKSUM" \
+  gh release create "$TAG" "$APK" \
     --title "CrazyGame v$VERSION" \
     --notes "$NOTES" \
     --target "$(git rev-parse HEAD)"
