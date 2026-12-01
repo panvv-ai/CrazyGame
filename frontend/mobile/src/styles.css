@@ -949,6 +949,64 @@ button:focus-visible { outline: none; }
 .ai-empty h3 { margin: 0; font-size: 15px; }
 .ai-empty p { margin: 7px 0 0; font-size: 12px; line-height: 1.6; color: var(--muted); max-width: 250px; }
 
+.ai-history-btn { position: relative; }
+.ai-action-badge {
+  position: absolute; top: -3px; right: -3px;
+  min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px;
+  background: var(--accent); color: #fff;
+  border: 2px solid oklch(12% 0.03 260);
+  font: 700 8px/12px var(--font-mono, ui-monospace, monospace);
+  text-align: center;
+}
+.ai-history-new {
+  width: 100%; height: 44px; margin: 2px 0 12px;
+  border: 0; border-radius: var(--radius-row);
+  background: linear-gradient(180deg, #f4f7ff, #dfe8fb);
+  color: #11213a; font-family: inherit; font-size: 12px; font-weight: 650;
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+}
+.ai-history-new:active { transform: scale(.985); }
+.ai-history-list { display: grid; gap: 7px; }
+.ai-history-row {
+  display: flex; align-items: center; gap: 2px;
+  padding: 3px 4px 3px 0;
+  border: 1px solid var(--line); border-radius: var(--radius-row);
+  background: rgba(255,255,255,.025);
+}
+.ai-history-row.is-on {
+  border-color: rgba(147,166,255,.46);
+  background: rgba(147,166,255,.08);
+}
+.ai-history-main {
+  flex: 1; min-width: 0;
+  display: flex; align-items: center; gap: 9px;
+  padding: 8px; border: 0; background: none;
+  color: inherit; text-align: left;
+}
+.ai-history-icon {
+  width: 32px; height: 32px; border-radius: 10px; flex: none;
+  display: grid; place-items: center; color: var(--accent);
+  background: rgba(147,166,255,.1); border: 1px solid rgba(147,166,255,.16);
+}
+.ai-history-copy { flex: 1; min-width: 0; }
+.ai-history-copy strong {
+  display: block; font-size: 12px; font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ai-history-copy small {
+  display: block; margin-top: 3px; font-size: 9.5px; color: var(--faint);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ai-history-delete {
+  width: 32px; height: 32px; border-radius: 9px; flex: none;
+  border: 1px solid transparent; background: transparent; color: var(--faint);
+  display: grid; place-items: center;
+}
+.ai-history-delete:active {
+  color: var(--rose); background: rgba(255,120,140,.08);
+  border-color: rgba(255,120,140,.2);
+}
+
 .bubble { max-width: 88%; padding: 10px 13px; border-radius: 18px; font-size: 12.5px; line-height: 1.65; margin-bottom: 9px; }
 .bubble.user {
   margin-left: auto; color: #fff;

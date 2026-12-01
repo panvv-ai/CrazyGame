@@ -6,17 +6,20 @@ import {
   Check,
   ChevronDown,
   FileText,
+  History,
   Maximize2,
+  Plus,
   Search,
   Send,
   Settings,
   Sparkles,
+  Trash2,
 } from 'lucide-react'
 
 import { aiApi } from '../../../src/crazygame/ai'
 import { api } from '../../../src/crazygame/api'
 import { MarkdownReport } from '../../../src/crazygame/components/MarkdownReport'
-import { formatPercent } from '../../../src/crazygame/lib'
+import { formatDateTime, formatPercent, type Language } from '../../../src/crazygame/lib'
 import type {
   AIChatSession,
   AISseEvent,
@@ -24,6 +27,7 @@ import type {
   WatchlistItem,
 } from '../../../src/crazygame/types'
 import {
+  ConfirmDialog,
   FullSheet,
   MarketTag,
   PageHeader,
@@ -56,8 +60,9 @@ export function AI({
   presetInstrumentId?: number
   onPresetConsumed?: () => void
 }) {
-  const { t } = useTranslation()
-  const { refreshKey, bump, refreshUnread } = useMobile()
+  const { t, i18n } = useTranslation()
+  const { refreshKey, bump, refreshUnread, notify } = useMobile()
+  const language = i18n.language as Language
   const presetRef = useRef(presetInstrumentId)
   presetRef.current = presetInstrumentId
   const [configured, setConfigured] = useState<boolean | null>(null)
@@ -72,6 +77,8 @@ export function AI({
   const [report, setReport] = useState('')
   const [error, setError] = useState('')
   const [contextOpen, setContextOpen] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [deleteSessionId, setDeleteSessionId] = useState<string | null>(null)
   const [contextQuery, setContextQuery] = useState('')
   const [editorOpen, setEditorOpen] = useState(false)
   const [editorDraft, setEditorDraft] = useState('')
@@ -219,6 +226,45 @@ export function AI({
       setError(reason instanceof Error ? reason.message : t('common.unknownError'))
     } finally {
       setBusy(false)
+      refreshSessions()
+    }
+  }
+
+  function refreshSessions() {
+    aiApi
+      .sessions()
+      .then((payload) => setSessions(payload.items))
+      .catch(() => undefined)
+  }
+
+  function openHistory() {
+    setHistoryOpen(true)
+    refreshSessions()
+  }
+
+  function startNewChat() {
+    setSessionId(undefined)
+    setBubbles([])
+    setReport('')
+    setError('')
+    setDraft('')
+    setHistoryOpen(false)
+    notify(t('ai.newChatStarted'))
+  }
+
+  async function removeSession(id: string) {
+    try {
+      await aiApi.deleteSession(id)
+      setSessions((current) => current.filter((item) => item.id !== id))
+      setDeleteSessionId(null)
+      if (sessionId === id) {
+        setSessionId(undefined)
+        setBubbles([])
+        setReport('')
+        setError('')
+      }
+    } catch {
+      setError(t('common.unknownError'))
     }
   }
 
@@ -248,7 +294,18 @@ export function AI({
           .map((message) => ({ role: message.role, content: message.content }))
       )
       setReport('')
-      setContextOpen(false)
+      const instrument = payload.active_instrument
+      if (instrument) {
+        setContext({
+          kind: 'instrument',
+          id: instrument.instrument_id ?? instrument.id ?? 0,
+          name: instrument.name,
+          symbol: instrument.symbol,
+          market: instrument.market,
+          asset_type: instrument.asset_type,
+        })
+      }
+      setHistoryOpen(false)
     } catch {
       setError(t('common.unknownError'))
     }
@@ -314,14 +371,37 @@ export function AI({
         title={t('ai.title')}
         subtitle={t('ai.subtitle')}
         actions={
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={onOpenSettings}
-            aria-label={t('nav.settings')}
-          >
-            <Settings size={18} />
-          </button>
+          <>
+            <button
+              type="button"
+              className="icon-btn ai-history-btn"
+              onClick={openHistory}
+              aria-label={t('ai.history')}
+            >
+              <History size={17} />
+              {sessions.length ? (
+                <span className="ai-action-badge">
+                  {sessions.length > 9 ? '9+' : sessions.length}
+                </span>
+              ) : null}
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={startNewChat}
+              aria-label={t('ai.newChatAction')}
+            >
+              <Plus size={18} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={onOpenSettings}
+              aria-label={t('nav.settings')}
+            >
+              <Settings size={18} />
+            </button>
+          </>
         }
       />
 
@@ -527,26 +607,77 @@ export function AI({
               ))}
             </div>
           ) : null}
+        </Sheet>
+      ) : null}
+
+      {historyOpen ? (
+        <Sheet
+          title={t('ai.history')}
+          subtitle={t('ai.historyHint')}
+          onClose={() => setHistoryOpen(false)}
+        >
+          <button type="button" className="ai-history-new" onClick={startNewChat}>
+            <Plus size={16} />
+            {t('ai.newChatAction')}
+          </button>
           {sessions.length ? (
-            <div className="picker-group">
-              <span className="picker-group-label">{t('ai.recentSessions')}</span>
-              {sessions.slice(0, 6).map((session) => (
-                <button
-                  type="button"
-                  className="picker-row"
+            <div className="ai-history-list">
+              {sessions.map((session) => (
+                <div
+                  className={`ai-history-row${
+                    session.id === sessionId ? ' is-on' : ''
+                  }`}
                   key={session.id}
-                  onClick={() => void openSession(session)}
                 >
-                  <span className="who">
-                    <strong>{session.title || t('ai.untitled')}</strong>
-                    <small>{t('ai.messageCount', { count: session.message_count })}</small>
-                  </span>
-                  <ChevronDown size={15} style={{ transform: 'rotate(-90deg)' }} />
-                </button>
+                  <button
+                    type="button"
+                    className="ai-history-main"
+                    onClick={() => void openSession(session)}
+                  >
+                    <span className="ai-history-icon">
+                      <Sparkles size={15} />
+                    </span>
+                    <span className="ai-history-copy">
+                      <strong>{session.title || t('ai.untitled')}</strong>
+                      <small>
+                        {t('ai.messageCount', { count: session.message_count })} ·{' '}
+                        {formatDateTime(session.updated_at, language)}
+                      </small>
+                    </span>
+                    {session.active_instrument ? (
+                      <MarketTag
+                        market={session.active_instrument.market}
+                        assetType={session.active_instrument.asset_type}
+                      />
+                    ) : null}
+                  </button>
+                  <button
+                    type="button"
+                    className="ai-history-delete"
+                    onClick={() => setDeleteSessionId(session.id)}
+                    aria-label={t('ai.deleteSession')}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </div>
               ))}
             </div>
-          ) : null}
+          ) : (
+            <p className="section-note">{t('ai.noSessions')}</p>
+          )}
+          <p className="sheet-note">{t('ai.historyNote')}</p>
         </Sheet>
+      ) : null}
+
+      {deleteSessionId ? (
+        <ConfirmDialog
+          title={t('ai.deleteSession')}
+          body={t('ai.deleteSessionConfirm')}
+          confirmLabel={t('common.delete')}
+          danger
+          onClose={() => setDeleteSessionId(null)}
+          onConfirm={() => void removeSession(deleteSessionId)}
+        />
       ) : null}
 
       {editorOpen
