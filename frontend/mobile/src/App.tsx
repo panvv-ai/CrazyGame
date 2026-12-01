@@ -205,61 +205,31 @@ export default function App() {
     [alertTab, modal, notify, selectTab, stack.length, t, tab]
   )
 
-  function handleSwipeStart(event: PointerEvent) {
-    return {
-      x: event.clientX,
-      y: event.clientY,
-      time: Date.now(),
-      ignore: blocksSwipe(event.target),
-      moved: false,
-    }
-  }
-
   useEffect(() => {
-    const element = scrollRef.current
-    if (!element) return
-    let start: ReturnType<typeof handleSwipeStart> | null = null
-
-    function onPointerDown(event: PointerEvent) {
-      start = handleSwipeStart(event)
-    }
-
-    function onPointerMove(event: PointerEvent) {
-      if (!start) return
-      if (
-        Math.abs(event.clientX - start.x) > 8 ||
-        Math.abs(event.clientY - start.y) > 8
-      ) {
-        start.moved = true
+    function onSwipe(event: Event) {
+      const detail = (
+        event as CustomEvent<{
+          direction?: 'left' | 'right'
+          x?: number
+          y?: number
+        }>
+      ).detail
+      if (!detail || (detail.direction !== 'left' && detail.direction !== 'right')) {
+        return
       }
+      if (modal || stack.length) return
+      if (typeof detail.x === 'number' && typeof detail.y === 'number') {
+        const target = document.elementFromPoint(
+          detail.x / window.devicePixelRatio,
+          detail.y / window.devicePixelRatio
+        )
+        if (blocksSwipe(target)) return
+      }
+      swipeStep(detail.direction === 'left' ? 1 : -1)
     }
-
-    function onPointerUp(event: PointerEvent) {
-      const current = start
-      start = null
-      if (!current || current.ignore || !current.moved) return
-      const dx = event.clientX - current.x
-      const dy = event.clientY - current.y
-      if (Date.now() - current.time > 800) return
-      if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.35) return
-      swipeStep(dx < 0 ? 1 : -1)
-    }
-
-    function onPointerCancel() {
-      start = null
-    }
-
-    element.addEventListener('pointerdown', onPointerDown, { passive: true })
-    element.addEventListener('pointermove', onPointerMove, { passive: true })
-    element.addEventListener('pointerup', onPointerUp, { passive: true })
-    element.addEventListener('pointercancel', onPointerCancel, { passive: true })
-    return () => {
-      element.removeEventListener('pointerdown', onPointerDown)
-      element.removeEventListener('pointermove', onPointerMove)
-      element.removeEventListener('pointerup', onPointerUp)
-      element.removeEventListener('pointercancel', onPointerCancel)
-    }
-  }, [swipeStep])
+    window.addEventListener('crazygame:swipe', onSwipe)
+    return () => window.removeEventListener('crazygame:swipe', onSwipe)
+  }, [modal, stack.length, swipeStep])
 
   const view: Route | { view: Tab } = stack.length
     ? stack[stack.length - 1]

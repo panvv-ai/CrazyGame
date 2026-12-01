@@ -9,6 +9,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.webkit.ValueCallback
@@ -36,6 +38,31 @@ class MainActivity : Activity() {
     private var webViewLoaded = false
     private var pendingMessageId = 0L
     private var pendingOpenAlerts = false
+    private val swipeDetector by lazy {
+        GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = true
+
+            override fun onFling(
+                e1: MotionEvent?,
+                e2: MotionEvent,
+                velocityX: Float,
+                velocityY: Float
+            ): Boolean {
+                if (e1 == null) return false
+                val dx = e2.x - e1.x
+                val dy = e2.y - e1.y
+                if (kotlin.math.abs(dx) < 60f ||
+                    kotlin.math.abs(dx) < kotlin.math.abs(dy) * 1.4f ||
+                    kotlin.math.abs(velocityX) < 250f
+                ) return false
+                val direction = if (dx < 0) "left" else "right"
+                val js = "window.dispatchEvent(new CustomEvent('crazygame:swipe'," +
+                    "{detail:{direction:'$direction',x:${e1.x},y:${e1.y}}}));"
+                webView.post { webView.evaluateJavascript(js, null) }
+                return true
+            }
+        })
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -95,6 +122,10 @@ class MainActivity : Activity() {
         window.decorView.setOnApplyWindowInsetsListener { _, insets ->
             applyWebViewInsets(webView, insets)
             insets
+        }
+        webView.setOnTouchListener { _, event ->
+            swipeDetector.onTouchEvent(event)
+            false
         }
         setContentView(
             webView,
