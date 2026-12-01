@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type TouchEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { api } from '../../src/crazygame/api'
@@ -50,6 +50,7 @@ export default function App() {
     y: number
     time: number
     ignore: boolean
+    pointerId: number
   } | null>(null)
 
   const registerModalBack = useCallback((handler: (() => void) | null) => {
@@ -211,28 +212,26 @@ export default function App() {
     [alertTab, modal, notify, selectTab, stack.length, t, tab]
   )
 
-  function handleSwipeStart(event: TouchEvent<HTMLDivElement>) {
-    if (event.touches.length !== 1) {
+  function handleSwipeStart(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!event.isPrimary || event.pointerType === 'mouse') {
       swipeRef.current = null
       return
     }
-    const touch = event.touches[0]
     swipeRef.current = {
-      x: touch.clientX,
-      y: touch.clientY,
+      x: event.clientX,
+      y: event.clientY,
       time: Date.now(),
       ignore: blocksSwipe(event.target),
+      pointerId: event.pointerId,
     }
   }
 
-  function handleSwipeEnd(event: TouchEvent<HTMLDivElement>) {
+  function handleSwipeEnd(event: ReactPointerEvent<HTMLDivElement>) {
     const start = swipeRef.current
     swipeRef.current = null
-    if (!start || start.ignore) return
-    const touch = event.changedTouches[0]
-    if (!touch) return
-    const dx = touch.clientX - start.x
-    const dy = touch.clientY - start.y
+    if (!start || start.ignore || start.pointerId !== event.pointerId) return
+    const dx = event.clientX - start.x
+    const dy = event.clientY - start.y
     if (Date.now() - start.time > 800) return
     if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.35) return
     swipeStep(dx < 0 ? 1 : -1)
@@ -393,9 +392,9 @@ export default function App() {
         <div
           className={scrollClass}
           ref={scrollRef}
-          onTouchStart={handleSwipeStart}
-          onTouchEnd={handleSwipeEnd}
-          onTouchCancel={() => {
+          onPointerDown={handleSwipeStart}
+          onPointerUp={handleSwipeEnd}
+          onPointerCancel={() => {
             swipeRef.current = null
           }}
         >
