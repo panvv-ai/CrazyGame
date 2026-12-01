@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { api } from '../../src/crazygame/api'
@@ -45,13 +45,6 @@ export default function App() {
   const [aiPreset, setAiPreset] = useState<number | undefined>(undefined)
   const modalBackRef = useRef<(() => void) | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
-  const swipeRef = useRef<{
-    x: number
-    y: number
-    time: number
-    ignore: boolean
-    pointerId: number
-  } | null>(null)
 
   const registerModalBack = useCallback((handler: (() => void) | null) => {
     modalBackRef.current = handler
@@ -212,12 +205,11 @@ export default function App() {
     [alertTab, modal, notify, selectTab, stack.length, t, tab]
   )
 
-  function handleSwipeStart(event: ReactPointerEvent<HTMLDivElement>) {
+  function handleSwipeStart(event: PointerEvent) {
     if (!event.isPrimary || event.pointerType === 'mouse') {
-      swipeRef.current = null
-      return
+      return null
     }
-    swipeRef.current = {
+    return {
       x: event.clientX,
       y: event.clientY,
       time: Date.now(),
@@ -226,16 +218,39 @@ export default function App() {
     }
   }
 
-  function handleSwipeEnd(event: ReactPointerEvent<HTMLDivElement>) {
-    const start = swipeRef.current
-    swipeRef.current = null
-    if (!start || start.ignore || start.pointerId !== event.pointerId) return
-    const dx = event.clientX - start.x
-    const dy = event.clientY - start.y
-    if (Date.now() - start.time > 800) return
-    if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.35) return
-    swipeStep(dx < 0 ? 1 : -1)
-  }
+  useEffect(() => {
+    const element = scrollRef.current
+    if (!element) return
+    let start: ReturnType<typeof handleSwipeStart> = null
+
+    function onPointerDown(event: PointerEvent) {
+      start = handleSwipeStart(event)
+    }
+
+    function onPointerUp(event: PointerEvent) {
+      const current = start
+      start = null
+      if (!current || current.ignore || current.pointerId !== event.pointerId) return
+      const dx = event.clientX - current.x
+      const dy = event.clientY - current.y
+      if (Date.now() - current.time > 800) return
+      if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.35) return
+      swipeStep(dx < 0 ? 1 : -1)
+    }
+
+    function onPointerCancel() {
+      start = null
+    }
+
+    element.addEventListener('pointerdown', onPointerDown, { passive: true })
+    element.addEventListener('pointerup', onPointerUp, { passive: true })
+    element.addEventListener('pointercancel', onPointerCancel, { passive: true })
+    return () => {
+      element.removeEventListener('pointerdown', onPointerDown)
+      element.removeEventListener('pointerup', onPointerUp)
+      element.removeEventListener('pointercancel', onPointerCancel)
+    }
+  }, [swipeStep])
 
   const view: Route | { view: Tab } = stack.length
     ? stack[stack.length - 1]
@@ -389,15 +404,7 @@ export default function App() {
           <div className="horizon" />
           <div className="noise" />
         </div>
-        <div
-          className={scrollClass}
-          ref={scrollRef}
-          onPointerDown={handleSwipeStart}
-          onPointerUp={handleSwipeEnd}
-          onPointerCancel={() => {
-            swipeRef.current = null
-          }}
-        >
+        <div className={scrollClass} ref={scrollRef}>
           {page}
         </div>
         {!isSettings ? (
