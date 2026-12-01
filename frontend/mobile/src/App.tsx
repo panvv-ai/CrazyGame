@@ -205,16 +205,14 @@ export default function App() {
     [alertTab, modal, notify, selectTab, stack.length, t, tab]
   )
 
-  function handleSwipeStart(event: PointerEvent) {
-    if (!event.isPrimary || event.pointerType === 'mouse') {
-      return null
-    }
+  function handleSwipeStart(event: TouchEvent) {
+    if (event.touches.length !== 1) return null
+    const touch = event.touches[0]
     return {
-      x: event.clientX,
-      y: event.clientY,
+      x: touch.clientX,
+      y: touch.clientY,
       time: Date.now(),
       ignore: blocksSwipe(event.target),
-      pointerId: event.pointerId,
     }
   }
 
@@ -223,32 +221,34 @@ export default function App() {
     if (!element) return
     let start: ReturnType<typeof handleSwipeStart> = null
 
-    function onPointerDown(event: PointerEvent) {
+    function onTouchStart(event: TouchEvent) {
       start = handleSwipeStart(event)
     }
 
-    function onPointerUp(event: PointerEvent) {
+    function onTouchEnd(event: TouchEvent) {
       const current = start
       start = null
-      if (!current || current.ignore || current.pointerId !== event.pointerId) return
-      const dx = event.clientX - current.x
-      const dy = event.clientY - current.y
+      if (!current || current.ignore) return
+      const touch = event.changedTouches[0]
+      if (!touch) return
+      const dx = touch.clientX - current.x
+      const dy = touch.clientY - current.y
       if (Date.now() - current.time > 800) return
       if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.35) return
       swipeStep(dx < 0 ? 1 : -1)
     }
 
-    function onPointerCancel() {
+    function onTouchCancel() {
       start = null
     }
 
-    element.addEventListener('pointerdown', onPointerDown, { passive: true })
-    element.addEventListener('pointerup', onPointerUp, { passive: true })
-    element.addEventListener('pointercancel', onPointerCancel, { passive: true })
+    element.addEventListener('touchstart', onTouchStart, { passive: true })
+    element.addEventListener('touchend', onTouchEnd, { passive: true })
+    element.addEventListener('touchcancel', onTouchCancel, { passive: true })
     return () => {
-      element.removeEventListener('pointerdown', onPointerDown)
-      element.removeEventListener('pointerup', onPointerUp)
-      element.removeEventListener('pointercancel', onPointerCancel)
+      element.removeEventListener('touchstart', onTouchStart)
+      element.removeEventListener('touchend', onTouchEnd)
+      element.removeEventListener('touchcancel', onTouchCancel)
     }
   }, [swipeStep])
 
