@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type TouchEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { api } from '../../src/crazygame/api'
@@ -20,6 +20,18 @@ import { Watchlist } from './pages/Watchlist'
 import { ModalHost } from './sheets/ModalHost'
 import type { AlertTab, ModalState, Route, Tab, ToastItem } from './types'
 
+const TAB_ORDER: Tab[] = ['overview', 'watchlist', 'portfolios', 'ai', 'alerts']
+const ALERT_TAB_ORDER: AlertTab[] = ['targets', 'subscriptions', 'messages']
+
+function blocksSwipe(target: EventTarget | null) {
+  if (!(target instanceof Element)) return false
+  return Boolean(
+    target.closest(
+      'input, textarea, select, [contenteditable="true"], .segmented, .chip-row, .mover-scroll, .pf-swipe-wrap, .tabbar, .overlay-root, .sheet, .dialog, .calendar'
+    )
+  )
+}
+
 export default function App() {
   const { t } = useTranslation()
   const [tab, setTab] = useState<Tab>('overview')
@@ -33,6 +45,12 @@ export default function App() {
   const [aiPreset, setAiPreset] = useState<number | undefined>(undefined)
   const modalBackRef = useRef<(() => void) | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const swipeRef = useRef<{
+    x: number
+    y: number
+    time: number
+    ignore: boolean
+  } | null>(null)
 
   const registerModalBack = useCallback((handler: (() => void) | null) => {
     modalBackRef.current = handler
@@ -162,6 +180,63 @@ export default function App() {
   const pop = useCallback(() => {
     setStack((current) => current.slice(0, -1))
   }, [])
+
+  const swipeStep = useCallback(
+    (direction: 1 | -1) => {
+      if (modal || stack.length) return
+      if (tab === 'alerts') {
+        const alertIndex = ALERT_TAB_ORDER.indexOf(alertTab)
+        const nextAlert = alertIndex + direction
+        if (nextAlert >= 0 && nextAlert < ALERT_TAB_ORDER.length) {
+          setAlertTab(ALERT_TAB_ORDER[nextAlert])
+          return
+        }
+        const mainIndex = TAB_ORDER.indexOf('alerts')
+        const nextMain = mainIndex + direction
+        if (nextMain >= 0 && nextMain < TAB_ORDER.length) {
+          selectTab(TAB_ORDER[nextMain])
+          return
+        }
+        notify(t(direction > 0 ? 'mobile.swipeLast' : 'mobile.swipeFirst'))
+        return
+      }
+      const index = TAB_ORDER.indexOf(tab)
+      const next = index + direction
+      if (next >= 0 && next < TAB_ORDER.length) {
+        selectTab(TAB_ORDER[next])
+      } else {
+        notify(t(direction > 0 ? 'mobile.swipeLast' : 'mobile.swipeFirst'))
+      }
+    },
+    [alertTab, modal, notify, selectTab, stack.length, t, tab]
+  )
+
+  function handleSwipeStart(event: TouchEvent<HTMLDivElement>) {
+    if (event.touches.length !== 1) {
+      swipeRef.current = null
+      return
+    }
+    const touch = event.touches[0]
+    swipeRef.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      time: Date.now(),
+      ignore: blocksSwipe(event.target),
+    }
+  }
+
+  function handleSwipeEnd(event: TouchEvent<HTMLDivElement>) {
+    const start = swipeRef.current
+    swipeRef.current = null
+    if (!start || start.ignore) return
+    const touch = event.changedTouches[0]
+    if (!touch) return
+    const dx = touch.clientX - start.x
+    const dy = touch.clientY - start.y
+    if (Date.now() - start.time > 800) return
+    if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.35) return
+    swipeStep(dx < 0 ? 1 : -1)
+  }
 
   const view: Route | { view: Tab } = stack.length
     ? stack[stack.length - 1]
@@ -315,7 +390,15 @@ export default function App() {
           <div className="horizon" />
           <div className="noise" />
         </div>
-        <div className={scrollClass} ref={scrollRef}>
+        <div
+          className={scrollClass}
+          ref={scrollRef}
+          onTouchStart={handleSwipeStart}
+          onTouchEnd={handleSwipeEnd}
+          onTouchCancel={() => {
+            swipeRef.current = null
+          }}
+        >
           {page}
         </div>
         {!isSettings ? (
