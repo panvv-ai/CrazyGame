@@ -9,7 +9,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
-import android.view.MotionEvent
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.webkit.ValueCallback
@@ -96,35 +95,6 @@ class MainActivity : Activity() {
         window.decorView.setOnApplyWindowInsetsListener { _, insets ->
             applyWebViewInsets(webView, insets)
             insets
-        }
-        var swipeStartX = 0f
-        var swipeStartY = 0f
-        var swipeTracking = false
-        webView.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    swipeStartX = event.x
-                    swipeStartY = event.y
-                    swipeTracking = true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (swipeTracking) {
-                        val dx = event.x - swipeStartX
-                        val dy = event.y - swipeStartY
-                        if (kotlin.math.abs(dx) >= 60f &&
-                            kotlin.math.abs(dx) >= kotlin.math.abs(dy) * 1.4f
-                        ) {
-                            val direction = if (dx < 0) "left" else "right"
-                            val js = "window.dispatchEvent(new CustomEvent('crazygame:swipe'," +
-                                "{detail:{direction:'$direction',x:$swipeStartX,y:$swipeStartY}}));"
-                            webView.post { webView.evaluateJavascript(js, null) }
-                        }
-                    }
-                    swipeTracking = false
-                }
-                MotionEvent.ACTION_CANCEL -> swipeTracking = false
-            }
-            false
         }
         setContentView(
             webView,

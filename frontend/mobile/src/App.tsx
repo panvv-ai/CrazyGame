@@ -206,30 +206,49 @@ export default function App() {
   )
 
   useEffect(() => {
-    function onSwipe(event: Event) {
-      const detail = (
-        event as CustomEvent<{
-          direction?: 'left' | 'right'
-          x?: number
-          y?: number
-        }>
-      ).detail
-      if (!detail || (detail.direction !== 'left' && detail.direction !== 'right')) {
+    let startX = 0
+    let startY = 0
+    let tracking = false
+    let fired = false
+
+    function onTouchStart(event: TouchEvent) {
+      if (event.touches.length !== 1) {
+        tracking = false
         return
       }
-      if (modal || stack.length) return
-      if (typeof detail.x === 'number' && typeof detail.y === 'number') {
-        const target = document.elementFromPoint(
-          detail.x / window.devicePixelRatio,
-          detail.y / window.devicePixelRatio
-        )
-        if (blocksSwipe(target)) return
-      }
-      swipeStep(detail.direction === 'left' ? 1 : -1)
+      const touch = event.touches[0]
+      startX = touch.clientX
+      startY = touch.clientY
+      tracking = true
+      fired = false
     }
-    window.addEventListener('crazygame:swipe', onSwipe)
-    return () => window.removeEventListener('crazygame:swipe', onSwipe)
-  }, [modal, stack.length, swipeStep])
+
+    function onTouchMove(event: TouchEvent) {
+      if (!tracking || fired || event.touches.length !== 1) return
+      const touch = event.touches[0]
+      const dx = touch.clientX - startX
+      const dy = touch.clientY - startY
+      if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.2) return
+      fired = true
+      if (blocksSwipe(event.target)) return
+      swipeStep(dx < 0 ? 1 : -1)
+    }
+
+    function onTouchEnd() {
+      tracking = false
+    }
+
+    document.addEventListener('touchstart', onTouchStart, { passive: true })
+    document.addEventListener('touchmove', onTouchMove, { passive: true })
+    document.addEventListener('touchend', onTouchEnd, { passive: true })
+    document.addEventListener('touchcancel', onTouchEnd, { passive: true })
+    return () => {
+      document.removeEventListener('touchstart', onTouchStart)
+      document.removeEventListener('touchmove', onTouchMove)
+      document.removeEventListener('touchend', onTouchEnd)
+      document.removeEventListener('touchcancel', onTouchEnd)
+    }
+  }, [swipeStep])
 
   const view: Route | { view: Tab } = stack.length
     ? stack[stack.length - 1]
