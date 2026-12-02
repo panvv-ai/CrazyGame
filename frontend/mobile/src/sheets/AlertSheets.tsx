@@ -9,7 +9,7 @@ import type {
   NotifyChannel,
   WatchlistItem,
 } from '../../../src/crazygame/types'
-import { Chip, MarketTag, Segmented, Sheet } from '../components/ui'
+import { Chip, ConfirmDialog, MarketTag, Segmented, Sheet } from '../components/ui'
 import { useMobile } from '../context'
 
 type Frequency = 'once' | 'daily' | '30m' | '1h' | '6h' | 'custom'
@@ -332,6 +332,7 @@ export function RuleMenuSheet({
   const { t } = useTranslation()
   const { openModal, notify } = useMobile()
   const [busy, setBusy] = useState(false)
+  const [confirming, setConfirming] = useState(false)
 
   async function remove() {
     if (busy) return
@@ -349,7 +350,8 @@ export function RuleMenuSheet({
   }
 
   return (
-    <Sheet
+    <>
+      <Sheet
       title={rule.instrument_name || rule.name}
       subtitle={`${rule.metric === 'price' ? t('alerts.metricPrice') : t('alerts.metricChange')} ${
         rule.direction === 'above' ? t('alerts.above') : t('alerts.below')
@@ -371,7 +373,7 @@ export function RuleMenuSheet({
         <button
           type="button"
           className="list-row"
-          onClick={() => void remove()}
+          onClick={() => setConfirming(true)}
           disabled={busy}
         >
           <span className="row-main">
@@ -384,5 +386,16 @@ export function RuleMenuSheet({
         </button>
       </div>
     </Sheet>
+    {confirming ? (
+      <ConfirmDialog
+        title={t('common.delete')}
+        body={t('alerts.deleteConfirm')}
+        confirmLabel={t('alerts.deleteConfirmLabel')}
+        danger
+        onClose={() => setConfirming(false)}
+        onConfirm={() => void remove()}
+      />
+    ) : null}
+    </>
   )
 }

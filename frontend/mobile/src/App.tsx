@@ -27,7 +27,7 @@ function blocksSwipe(target: EventTarget | null) {
   if (!(target instanceof Element)) return false
   return Boolean(
     target.closest(
-      'input, textarea, select, [contenteditable="true"], .segmented, .chip-row, .mover-scroll, .pf-swipe-wrap, .ai-history-row, .tabbar, .overlay-root, .sheet, .dialog, .confirm-portal, .calendar'
+      'input, textarea, select, [contenteditable="true"], .segmented, .chip-row, .mover-scroll, .watch-row-wrap, .pf-swipe-wrap, .ai-history-row, .tabbar, .overlay-root, .sheet, .dialog, .confirm-portal, .calendar'
     )
   )
 }

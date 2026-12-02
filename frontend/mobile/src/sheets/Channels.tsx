@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 
 import { api } from '../../../src/crazygame/api'
 import type { NotifyChannel } from '../../../src/crazygame/types'
-import { Sheet } from '../components/ui'
+import { ConfirmDialog, Sheet } from '../components/ui'
 
 type ChannelType = 'feishu' | 'aliyun_sms'
 
@@ -51,6 +51,7 @@ export function ChannelManagerSheet({
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [pendingDelete, setPendingDelete] = useState<NotifyChannel | null>(null)
 
   if (!open) return null
 
@@ -245,7 +246,7 @@ export function ChannelManagerSheet({
                   className="btn btn-ghost btn-sm"
                   style={{ color: 'var(--rose)' }}
                   disabled={busy}
-                  onClick={() => void remove(channel)}
+                  onClick={() => setPendingDelete(channel)}
                 >
                   {t('common.delete')}
                 </button>
@@ -254,6 +255,20 @@ export function ChannelManagerSheet({
           </div>
         </>
       )}
+      {pendingDelete ? (
+        <ConfirmDialog
+          title={t('common.delete')}
+          body={t('settings.deleteChannelConfirm')}
+          confirmLabel={t('common.delete')}
+          danger
+          onClose={() => setPendingDelete(null)}
+          onConfirm={() => {
+            const channel = pendingDelete
+            setPendingDelete(null)
+            void remove(channel)
+          }}
+        />
+      ) : null}
     </Sheet>
   )
 }

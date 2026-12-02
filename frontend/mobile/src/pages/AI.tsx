@@ -86,8 +86,13 @@ function HistoryRow({
           type="button"
           className="ai-history-remove"
           tabIndex={swiped || offset ? 0 : -1}
-          onClick={() => {
-            onSwipe(null)
+          onPointerDown={(event) => event.stopPropagation()}
+          onPointerUp={(event) => {
+            event.stopPropagation()
+            onDelete()
+          }}
+          onClick={(event) => {
+            event.stopPropagation()
             onDelete()
           }}
         >
@@ -747,7 +752,10 @@ export function AI({
                   swiped={swipedSessionId === session.id}
                   onSwipe={setSwipedSessionId}
                   onOpen={() => void openSession(session)}
-                  onDelete={() => setDeleteSessionId(session.id)}
+                  onDelete={() => {
+                    setSwipedSessionId(null)
+                    setDeleteSessionId(session.id)
+                  }}
                 />
               ))}
             </div>
