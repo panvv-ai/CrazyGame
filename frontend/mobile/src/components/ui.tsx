@@ -564,8 +564,8 @@ export function ConfirmDialog({
   danger?: boolean
 }) {
   const { t } = useTranslation()
-  return (
-    <div className="backdrop confirm-wrap" onClick={(event) => {
+  return createPortal(
+    <div className="backdrop confirm-wrap confirm-portal" onClick={(event) => {
       if (event.target === event.currentTarget) onClose()
     }}>
       <div className="confirm">
@@ -584,7 +584,8 @@ export function ConfirmDialog({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }
 

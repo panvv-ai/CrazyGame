@@ -966,23 +966,35 @@ button:focus-visible { outline: none; }
   display: flex; align-items: center; justify-content: center; gap: 7px;
 }
 .ai-history-new:active { transform: scale(.985); }
-.ai-history-list { display: grid; gap: 7px; }
+.ai-history-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; }
 .ai-history-row {
-  display: flex; align-items: center; gap: 2px;
-  padding: 3px 4px 3px 0;
+  position: relative; min-width: 0; overflow: hidden;
   border: 1px solid var(--line); border-radius: var(--radius-row);
   background: rgba(255,255,255,.025);
 }
 .ai-history-row.is-on {
   border-color: rgba(147,166,255,.46);
-  background: rgba(147,166,255,.08);
+}
+.ai-history-actions {
+  position: absolute; inset: 0 0 0 auto; width: 88px;
+  display: flex; align-items: stretch; justify-content: center;
+  background: rgba(255,120,140,.12);
+}
+.ai-history-remove {
+  width: 100%; border: 0; background: none; color: var(--rose);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 3px; font-family: inherit; font-size: 9.5px; font-weight: 600;
 }
 .ai-history-main {
-  flex: 1; min-width: 0;
+  position: relative; z-index: 1;
+  width: 100%; min-width: 0;
   display: flex; align-items: center; gap: 9px;
-  padding: 8px; border: 0; background: none;
+  padding: 9px 10px; border: 0;
+  background: oklch(20% 0.032 259);
   color: inherit; text-align: left;
+  touch-action: pan-y;
 }
+.ai-history-row.is-on .ai-history-main { background: oklch(24% 0.045 268); }
 .ai-history-icon {
   width: 32px; height: 32px; border-radius: 10px; flex: none;
   display: grid; place-items: center; color: var(--accent);
@@ -996,15 +1008,6 @@ button:focus-visible { outline: none; }
 .ai-history-copy small {
   display: block; margin-top: 3px; font-size: 9.5px; color: var(--faint);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.ai-history-delete {
-  width: 32px; height: 32px; border-radius: 9px; flex: none;
-  border: 1px solid transparent; background: transparent; color: var(--faint);
-  display: grid; place-items: center;
-}
-.ai-history-delete:active {
-  color: var(--rose); background: rgba(255,120,140,.08);
-  border-color: rgba(255,120,140,.2);
 }
 
 .bubble { max-width: 88%; padding: 10px 13px; border-radius: 18px; font-size: 12.5px; line-height: 1.65; margin-bottom: 9px; }
@@ -1214,7 +1217,7 @@ button:focus-visible { outline: none; }
 .sheet-head .head-copy { min-width: 0; flex: 1; }
 .sheet-head h2 { margin: 0; font-size: 18px; font-weight: 680; letter-spacing: -.02em; }
 .sheet-head p { margin: 3px 0 0; font-size: 10.5px; line-height: 1.45; color: var(--muted); }
-.sheet-body { padding: 15px 18px; overflow-y: auto; min-height: 0; }
+.sheet-body { padding: 15px 18px; overflow-y: auto; overflow-x: hidden; min-height: 0; }
 .sheet-foot {
   flex: none; display: flex; gap: 9px; align-items: center;
   padding: 11px 18px calc(18px + var(--safe-bottom));
@@ -1251,6 +1254,7 @@ button:focus-visible { outline: none; }
 .fullsheet-foot .btn-row { width: 100%; }
 
 /* confirm dialog */
+.confirm-portal { position: fixed; z-index: 120; }
 .confirm-wrap { align-items: center; justify-content: center; padding: 24px; }
 .confirm {
   width: 100%; max-width: 300px; border-radius: 22px; padding: 20px 18px 14px;

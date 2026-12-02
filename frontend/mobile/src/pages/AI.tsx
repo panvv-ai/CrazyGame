@@ -51,6 +51,120 @@ interface Bubble {
   content: string
 }
 
+function HistoryRow({
+  session,
+  active,
+  swiped,
+  onSwipe,
+  onOpen,
+  onDelete,
+}: {
+  session: AIChatSession
+  active: boolean
+  swiped: boolean
+  onSwipe: (id: string | null) => void
+  onOpen: () => void
+  onDelete: () => void
+}) {
+  const { t, i18n } = useTranslation()
+  const language = i18n.language as Language
+  const [offset, setOffset] = useState(0)
+  const startRef = useRef<{ x: number; y: number; moved: boolean } | null>(null)
+  const ignoreClickRef = useRef(false)
+
+  function ignoreClick() {
+    ignoreClickRef.current = true
+    window.setTimeout(() => {
+      ignoreClickRef.current = false
+    }, 220)
+  }
+
+  return (
+    <div className={`ai-history-row${active ? ' is-on' : ''}`}>
+      <div className="ai-history-actions">
+        <button
+          type="button"
+          className="ai-history-remove"
+          tabIndex={swiped || offset ? 0 : -1}
+          onClick={() => {
+            onSwipe(null)
+            onDelete()
+          }}
+        >
+          <Trash2 size={15} />
+          <span>{t('common.delete')}</span>
+        </button>
+      </div>
+      <button
+        type="button"
+        className="ai-history-main"
+        style={
+          swiped || offset
+            ? { transform: `translateX(${swiped ? -88 : offset}px)` }
+            : undefined
+        }
+        onPointerDown={(event) => {
+          startRef.current = { x: event.clientX, y: event.clientY, moved: false }
+        }}
+        onPointerMove={(event) => {
+          const start = startRef.current
+          if (!start) return
+          const dx = event.clientX - start.x
+          const dy = event.clientY - start.y
+          if (!start.moved && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
+            start.moved = true
+          }
+          if (start.moved) {
+            setOffset(Math.max(-88, Math.min(0, dx + (swiped ? -88 : 0))))
+          }
+        }}
+        onPointerUp={(event) => {
+          const start = startRef.current
+          startRef.current = null
+          if (!start) return
+          if (start.moved) {
+            ignoreClick()
+            const dx = event.clientX - start.x
+            onSwipe(swiped ? (dx > 40 ? null : session.id) : dx < -50 ? session.id : null)
+            setOffset(0)
+            return
+          }
+          ignoreClick()
+          if (swiped) {
+            onSwipe(null)
+            return
+          }
+          onOpen()
+        }}
+        onPointerCancel={() => {
+          startRef.current = null
+          setOffset(0)
+        }}
+        onClick={() => {
+          if (ignoreClickRef.current) return
+        }}
+      >
+        <span className="ai-history-icon">
+          <Sparkles size={15} />
+        </span>
+        <span className="ai-history-copy">
+          <strong>{session.title || t('ai.untitled')}</strong>
+          <small>
+            {t('ai.messageCount', { count: session.message_count })} ·{' '}
+            {formatDateTime(session.updated_at, language)}
+          </small>
+        </span>
+        {session.active_instrument ? (
+          <MarketTag
+            market={session.active_instrument.market}
+            assetType={session.active_instrument.asset_type}
+          />
+        ) : null}
+      </button>
+    </div>
+  )
+}
+
 export function AI({
   onOpenSettings,
   presetInstrumentId,
@@ -60,9 +174,8 @@ export function AI({
   presetInstrumentId?: number
   onPresetConsumed?: () => void
 }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { refreshKey, bump, refreshUnread, notify } = useMobile()
-  const language = i18n.language as Language
   const presetRef = useRef(presetInstrumentId)
   presetRef.current = presetInstrumentId
   const [configured, setConfigured] = useState<boolean | null>(null)
@@ -78,6 +191,7 @@ export function AI({
   const [error, setError] = useState('')
   const [contextOpen, setContextOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [swipedSessionId, setSwipedSessionId] = useState<string | null>(null)
   const [deleteSessionId, setDeleteSessionId] = useState<string | null>(null)
   const [contextQuery, setContextQuery] = useState('')
   const [editorOpen, setEditorOpen] = useState(false)
@@ -239,6 +353,7 @@ export function AI({
 
   function openHistory() {
     setHistoryOpen(true)
+    setSwipedSessionId(null)
     refreshSessions()
   }
 
@@ -249,6 +364,7 @@ export function AI({
     setError('')
     setDraft('')
     setHistoryOpen(false)
+    setSwipedSessionId(null)
     notify(t('ai.newChatStarted'))
   }
 
@@ -257,6 +373,7 @@ export function AI({
       await aiApi.deleteSession(id)
       setSessions((current) => current.filter((item) => item.id !== id))
       setDeleteSessionId(null)
+      setSwipedSessionId(null)
       if (sessionId === id) {
         setSessionId(undefined)
         setBubbles([])
@@ -623,43 +740,15 @@ export function AI({
           {sessions.length ? (
             <div className="ai-history-list">
               {sessions.map((session) => (
-                <div
-                  className={`ai-history-row${
-                    session.id === sessionId ? ' is-on' : ''
-                  }`}
+                <HistoryRow
                   key={session.id}
-                >
-                  <button
-                    type="button"
-                    className="ai-history-main"
-                    onClick={() => void openSession(session)}
-                  >
-                    <span className="ai-history-icon">
-                      <Sparkles size={15} />
-                    </span>
-                    <span className="ai-history-copy">
-                      <strong>{session.title || t('ai.untitled')}</strong>
-                      <small>
-                        {t('ai.messageCount', { count: session.message_count })} ·{' '}
-                        {formatDateTime(session.updated_at, language)}
-                      </small>
-                    </span>
-                    {session.active_instrument ? (
-                      <MarketTag
-                        market={session.active_instrument.market}
-                        assetType={session.active_instrument.asset_type}
-                      />
-                    ) : null}
-                  </button>
-                  <button
-                    type="button"
-                    className="ai-history-delete"
-                    onClick={() => setDeleteSessionId(session.id)}
-                    aria-label={t('ai.deleteSession')}
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </div>
+                  session={session}
+                  active={session.id === sessionId}
+                  swiped={swipedSessionId === session.id}
+                  onSwipe={setSwipedSessionId}
+                  onOpen={() => void openSession(session)}
+                  onDelete={() => setDeleteSessionId(session.id)}
+                />
               ))}
             </div>
           ) : (

@@ -116,7 +116,7 @@ class MainActivity : Activity() {
                         ) {
                             val direction = if (dx < 0) "left" else "right"
                             val js = "window.dispatchEvent(new CustomEvent('crazygame:swipe'," +
-                                "{detail:{direction:'$direction',x:$swipeStartX,y:$swipeStartY}}}));"
+                                "{detail:{direction:'$direction',x:$swipeStartX,y:$swipeStartY}}));"
                             webView.post { webView.evaluateJavascript(js, null) }
                         }
                     }
