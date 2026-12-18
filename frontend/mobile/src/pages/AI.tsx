@@ -24,6 +24,7 @@ import { formatDateTime, formatPercent, type Language } from '../../../src/crazy
 import type {
   AIChatSession,
   AISseEvent,
+  MarketPulseItem,
   PortfolioReport,
   PortfolioSummary,
   WatchlistItem,
@@ -180,20 +181,20 @@ export function AI({
   onOpenSettings,
   presetInstrumentId,
   onPresetConsumed,
-  presetPrompt,
-  onPresetPromptConsumed,
+  presetPulse,
+  onPresetPulseConsumed,
 }: {
   onOpenSettings: () => void
   presetInstrumentId?: number
   onPresetConsumed?: () => void
-  presetPrompt?: string
-  onPresetPromptConsumed?: () => void
+  presetPulse?: MarketPulseItem
+  onPresetPulseConsumed?: () => void
 }) {
   const { t } = useTranslation()
   const { refreshKey, bump, refreshUnread, notify } = useMobile()
   const presetRef = useRef(presetInstrumentId)
   presetRef.current = presetInstrumentId
-  const consumedPromptRef = useRef<string | null>(null)
+  const consumedPulseRef = useRef<string | null>(null)
   const [configured, setConfigured] = useState<boolean | null>(null)
   const [portfolios, setPortfolios] = useState<PortfolioSummary[]>([])
   const [instruments, setInstruments] = useState<WatchlistItem[]>([])
@@ -290,19 +291,33 @@ export function AI({
   }, [bubbles, stageText])
 
   useEffect(() => {
-    if (!presetPrompt || configured === null || busy) return
-    if (consumedPromptRef.current === presetPrompt) return
-    consumedPromptRef.current = presetPrompt
-    onPresetPromptConsumed?.()
-    if (configured && context) {
+    if (!presetPulse || configured === null || busy) return
+    if (consumedPulseRef.current === presetPulse.id) return
+    consumedPulseRef.current = presetPulse.id
+    onPresetPulseConsumed?.()
+    const promptText = t('overview.pulseAskAiPrompt', {
+      title: presetPulse.title,
+    })
+    if (configured) {
       stopGeneration(true)
       setSessionId(undefined)
       setBubbles([])
-      void send(presetPrompt)
+      void send(promptText, {
+        mode: 'pulse',
+        pulse_context: {
+          title: presetPulse.title,
+          summary: presetPulse.summary,
+          source: presetPulse.source,
+          kind: presetPulse.kind,
+          sentiment: presetPulse.sentiment,
+          category: presetPulse.category,
+        },
+        freshSession: true,
+      })
     } else {
-      setDraft(presetPrompt)
+      setDraft(promptText)
     }
-  }, [presetPrompt, configured, context, busy, onPresetPromptConsumed])
+  }, [presetPulse, configured, busy, onPresetPulseConsumed, t])
 
   useEffect(() => {
     return () => {
@@ -384,14 +399,29 @@ export function AI({
     }
   }
 
-  async function send(value: string = draft) {
+  async function send(
+    value: string = draft,
+    options?: {
+      mode?: 'default' | 'pulse'
+      pulse_context?: {
+        title: string
+        summary: string
+        source: string
+        kind?: string
+        sentiment?: string
+        category?: string
+      }
+      freshSession?: boolean
+    }
+  ) {
     const text = value.trim()
-    if (!text || !context || busy) return
+    const isPulse = options?.mode === 'pulse'
+    if (!text || (!context && !isPulse) || busy) return
     abortRef.current?.abort()
     const controller = new AbortController()
     abortRef.current = controller
     setBusy(true)
-    setStageText(t('mobile.aiStage.context'))
+    setStageText(isPulse ? t('mobile.aiStage.thinking') : t('mobile.aiStage.context'))
     setError('')
     setDraft('')
     setBubbles((current) => [...current, { role: 'user', content: text }])
@@ -399,9 +429,13 @@ export function AI({
       await aiApi.chatStream(
         {
           message: text,
-          session_id: sessionId,
-          instrument_id: context.kind === 'instrument' ? context.id : undefined,
-          portfolio_id: context.kind === 'portfolio' ? context.id : undefined,
+          session_id: options?.freshSession ? undefined : sessionId,
+          instrument_id:
+            !isPulse && context?.kind === 'instrument' ? context.id : undefined,
+          portfolio_id:
+            !isPulse && context?.kind === 'portfolio' ? context.id : undefined,
+          mode: options?.mode,
+          pulse_context: options?.pulse_context,
         },
         handleEvent,
         controller.signal

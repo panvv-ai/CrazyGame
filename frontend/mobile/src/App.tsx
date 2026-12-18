@@ -6,7 +6,7 @@ import { default as i18n, changeLanguage } from '../../src/crazygame/i18n'
 import { mobileCatchUpPortfolioReports, reloadMobileState } from '../../src/crazygame/mobileApi'
 import { isNativeCrazyGame } from '../../src/crazygame/native'
 import { useVisiblePolling } from '../../src/crazygame/useVisiblePolling'
-import type { AppSettings } from '../../src/crazygame/types'
+import type { AppSettings, MarketPulseItem } from '../../src/crazygame/types'
 import { TabBar } from './components/TabBar'
 import { MobileContext } from './context'
 import { AI } from './pages/AI'
@@ -44,7 +44,7 @@ export default function App() {
   const [refreshKey, setRefreshKey] = useState(0)
   const [alertTab, setAlertTab] = useState<AlertTab>('targets')
   const [aiPreset, setAiPreset] = useState<number | undefined>(undefined)
-  const [aiPresetPrompt, setAiPresetPrompt] = useState<string | undefined>(undefined)
+  const [aiPresetPulse, setAiPresetPulse] = useState<MarketPulseItem | undefined>(undefined)
   const modalBackRef = useRef<(() => void) | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
 
@@ -165,7 +165,7 @@ export default function App() {
     setStack([])
     setModal(null)
     setAiPreset(undefined)
-    setAiPresetPrompt(undefined)
+    setAiPresetPulse(undefined)
   }, [])
 
   const push = useCallback((route: Route) => {
@@ -173,7 +173,7 @@ export default function App() {
   }, [])
 
   const consumeAiPreset = useCallback(() => setAiPreset(undefined), [])
-  const consumeAiPresetPrompt = useCallback(() => setAiPresetPrompt(undefined), [])
+  const consumeAiPresetPulse = useCallback(() => setAiPresetPulse(undefined), [])
 
   const pop = useCallback(() => {
     setStack((current) => current.slice(0, -1))
@@ -375,8 +375,8 @@ export default function App() {
         onOpenSettings={() => push({ view: 'settings' })}
         presetInstrumentId={aiPreset}
         onPresetConsumed={consumeAiPreset}
-        presetPrompt={aiPresetPrompt}
-        onPresetPromptConsumed={consumeAiPresetPrompt}
+        presetPulse={aiPresetPulse}
+        onPresetPulseConsumed={consumeAiPresetPulse}
       />
     )
   } else {
@@ -445,19 +445,14 @@ export default function App() {
                 setStack([])
                 setTab('ai')
                 setAiPreset(instrumentId)
-                setAiPresetPrompt(undefined)
+                setAiPresetPulse(undefined)
               }}
               onAskAiPulse={(item) => {
                 setModal(null)
                 setStack([])
                 setTab('ai')
                 setAiPreset(item.matched_instrument_id ?? undefined)
-                setAiPresetPrompt(
-                  t('overview.pulseAskAiPrompt', {
-                    title: item.title,
-                    summary: item.summary,
-                  })
-                )
+                setAiPresetPulse(item)
               }}
             />
           </div>

@@ -274,13 +274,15 @@ export function EmptyState({
   title,
   body,
   action,
+  inline = false,
 }: {
   title: string
   body: string
   action?: ReactNode
+  inline?: boolean
 }) {
   return (
-    <div className="empty">
+    <div className={inline ? 'empty is-inline' : 'empty'}>
       <div className="empty-orbit" />
       <h3>{title}</h3>
       <p>{body}</p>

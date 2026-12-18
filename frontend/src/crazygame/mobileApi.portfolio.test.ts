@@ -497,4 +497,56 @@ describe('mobile local portfolio API', () => {
     expect(healed.payload.structured?.headline).toBe('自愈修复后的晚报结论')
     aiStreamHandler = null
   })
+
+  it('uses a concise market-pulse prompt without portfolio/account snapshot when mode is pulse', async () => {
+    const portfolios = await request<{ items: PortfolioSummary[] }>('/portfolios')
+    const activePortfolio = portfolios.items[0]
+    let capturedMessages: Array<{ role: string; content: string }> = []
+    aiStreamHandler = (id, messagesJson) => {
+      capturedMessages = JSON.parse(messagesJson) as Array<{
+        role: string
+        content: string
+      }>
+      window.setTimeout(() => {
+        window.__crazygameNativeAiEvent?.(
+          id,
+          JSON.stringify({
+            type: 'delta',
+            content: '1. 市场解读：...\n2. 情绪与影响：...\n3. 波及板块：...\n4. 操作建议：...',
+          })
+        )
+        window.__crazygameNativeAiEvent?.(
+          id,
+          JSON.stringify({ type: 'done', content: '' })
+        )
+      }, 0)
+    }
+
+    await mobileChatStream(
+      {
+        message: '解读热点：「央行宣布降准0.25个百分点」',
+        portfolio_id: activePortfolio.id,
+        mode: 'pulse',
+        pulse_context: {
+          title: '央行宣布降准0.25个百分点',
+          summary: '释放长期流动性约万亿元，提振市场风险偏好。',
+          source: '财联社',
+          kind: 'official',
+          sentiment: 'bullish',
+          category: 'policy',
+        },
+      },
+      () => undefined
+    )
+
+    const systemText = capturedMessages
+      .filter((msg) => msg.role === 'system')
+      .map((msg) => msg.content)
+      .join('\n')
+    expect(systemText).toContain('央行宣布降准0.25个百分点')
+    expect(systemText).toContain('释放长期流动性约万亿元')
+    expect(systemText).not.toContain('"health"')
+    expect(systemText).not.toContain('Live portfolio context')
+    aiStreamHandler = null
+  })
 })

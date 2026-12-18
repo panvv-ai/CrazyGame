@@ -135,6 +135,15 @@ async function streamRequest(
           session_id?: string
           instrument_id?: number
           portfolio_id?: number
+          mode?: 'default' | 'pulse'
+          pulse_context?: {
+            title: string
+            summary: string
+            source: string
+            kind?: string
+            sentiment?: string
+            category?: string
+          }
         },
         onEvent,
         signal
@@ -170,6 +179,15 @@ export const aiApi = {
       session_id?: string
       instrument_id?: number
       portfolio_id?: number
+      mode?: 'default' | 'pulse'
+      pulse_context?: {
+        title: string
+        summary: string
+        source: string
+        kind?: string
+        sentiment?: string
+        category?: string
+      }
     },
     onEvent: (event: AISseEvent) => void,
     signal?: AbortSignal

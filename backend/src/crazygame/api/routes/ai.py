@@ -35,6 +35,8 @@ class ChatPayload(BaseModel):
     session_id: str | None = None
     instrument_id: int | None = None
     portfolio_id: int | None = None
+    mode: str | None = None
+    pulse_context: dict | None = None
 
 
 class ReportPayload(BaseModel):

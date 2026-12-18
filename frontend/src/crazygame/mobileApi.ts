@@ -3403,6 +3403,15 @@ export async function mobileChatStream(
     session_id?: string
     instrument_id?: number
     portfolio_id?: number
+    mode?: 'default' | 'pulse'
+    pulse_context?: {
+      title: string
+      summary: string
+      source: string
+      kind?: string
+      sentiment?: string
+      category?: string
+    }
   },
   onEvent: (event: AISseEvent) => void,
   signal?: AbortSignal
@@ -3471,35 +3480,60 @@ export async function mobileChatStream(
     return
   }
 
-  const contextPayload = portfolio
-    ? await buildPortfolioChatContext(state, portfolio)
-    : instrument
-      ? await buildInstrumentChatContext(state, instrument)
-      : null
+  const isPulseMode = body.mode === 'pulse'
+  const contextPayload = isPulseMode
+    ? null
+    : portfolio
+      ? await buildPortfolioChatContext(state, portfolio)
+      : instrument
+        ? await buildInstrumentChatContext(state, instrument)
+        : null
 
   if (signal?.aborted) {
     onEvent({ type: 'done', content: '' })
     return
   }
 
-  const languageNote =
-    state.settings.language === 'en-US'
-      ? 'Respond in crisp institutional English.'
-      : i18n.t('mobile.report.languageInstruction')
+  const isEnglish = state.settings.language === 'en-US'
+  const languageNote = isEnglish
+    ? 'Respond in crisp institutional English.'
+    : i18n.t('mobile.report.languageInstruction')
 
-  const systemMessages: Array<Record<string, unknown>> = [
-    {
+  const systemMessages: Array<Record<string, unknown>> = isPulseMode
+    ? [
+        {
+          role: 'system',
+          content: [
+            'You are a sharp, ultra-concise market event analyst for CrazyGame.',
+            'Do NOT repeat, quote, or restate the headline or news summary as a standalone recap/facts section. Only weave in a brief phrase of background if strictly needed to explain how it drives sentiment.',
+            'Do NOT mention or list any user account snapshot, fixed holdings, cash balance, or portfolio breakdown.',
+            'Answer directly in 4 compact points with zero filler (keep total length under 240 Chinese characters / 140 English words, 1-2 short sentences per point):',
+            isEnglish
+              ? '1) Market Read 2) Sentiment & Market Impact 3) Affected Sectors 4) Actionable Stance.'
+              : '1) \u5e02\u573a\u89e3\u8bfb 2) \u5e02\u573a\u60c5\u7eea\u4e0e\u5f71\u54cd 3) \u6ce2\u53ca\u677f\u5757 4) \u64cd\u4f5c\u5efa\u8bae.',
+            'Never invent numbers, never promise returns, and never predict target prices. If the item has kind="rumor", add a brief caution that it is unverified market chatter.',
+            isEnglish ? 'Respond in crisp English.' : 'Respond in crisp, concise Simplified Chinese.',
+          ].join(' '),
+        },
+      ]
+    : [
+        {
+          role: 'system',
+          content: [
+            'You are a sharp, evidence-aware investment research assistant for CrazyGame.',
+            'Base every price, PnL, weight, and news claim strictly on the supplied live context or tool results; never invent numbers, never promise returns, and never predict target prices.',
+            'When discussing news tagged kind="rumor", explicitly remind the user that it is unverified market chatter.',
+            'You may call the provided local tools if the user asks about another ticker, deeper trend stats, or fresh news not present in the initial context.',
+            languageNote,
+          ].join(' '),
+        },
+      ]
+  if (isPulseMode && body.pulse_context) {
+    systemMessages.push({
       role: 'system',
-      content: [
-        'You are a sharp, evidence-aware investment research assistant for CrazyGame.',
-        'Base every price, PnL, weight, and news claim strictly on the supplied live context or tool results; never invent numbers, never promise returns, and never predict target prices.',
-        'When discussing news tagged kind="rumor", explicitly remind the user that it is unverified market chatter.',
-        'You may call the provided local tools if the user asks about another ticker, deeper trend stats, or fresh news not present in the initial context.',
-        languageNote,
-      ].join(' '),
-    },
-  ]
-  if (contextPayload) {
+      content: `Market hotspot reference (do not repeat verbatim): ${JSON.stringify(body.pulse_context)}`,
+    })
+  } else if (contextPayload) {
     systemMessages.push({
       role: 'system',
       content: `Live ${portfolio ? 'portfolio' : 'instrument'} context (as of ${new Date().toISOString()}): ${JSON.stringify(contextPayload)}`,
@@ -3512,7 +3546,7 @@ export async function mobileChatStream(
   try {
     result = await runMobileChatAgent({
       messages: [...systemMessages, ...historyMessages],
-      tools: CHAT_TOOLS,
+      tools: isPulseMode ? undefined : CHAT_TOOLS,
       executeTool: (toolName, args) =>
         executeMobileChatTool(state, portfolio?.id ?? null, toolName, args),
       streamCall: (msgs, onStreamEvent, options) =>
