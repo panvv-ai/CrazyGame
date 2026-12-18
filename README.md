@@ -35,7 +35,7 @@ CrazyGame 把你“如果当时买了这只股票，现在赚了多少”的想�
 - **一次调仓多个标的**：填好一笔后点“继续调整下一个标的”暂存，继续挑下一只；最后“确认调仓”一次提交。还有未确认的暂存时关闭弹窗，会先提醒你。
 - **标的可直接新增**：调仓下拉框优先列出当前持仓，其次是自选，最后是在线搜索结果——想买一只还没进自选的标的，直接搜、直接买。
 - **交易额度、单位与日期**：金额/份额切换嵌在输入框内，单位随标的（元 / 股 / 份）变化，日期用主题化日历选择，不允许选未来；成交价可以留空，按当日收盘价成交。
-- **每日 16:30 的组合日报**：A 股交易日收盘后，为每个订阅了日报的组合生成一份报告——纯数据部分始终生成（收益、排名、连涨天数、仓位），配置了 LLM 时再附上一段仓位解读与调仓建议；报告同时进入消息中心。
+- **每日 16:30 的组合日报**：A 股交易日收盘后，为每个订阅了日报的组合生成一份报告——纯数据部分始终生成（收益、排名、连涨天数、仓位，移动端还提供结构化的持仓健康度评分、60 日相关性/波动率扣分与具体调仓建议），配置了 LLM 时再附上深度仓位解读；报告同时进入消息中心，并支持按频率推送至飞书（含交互卡片）或本地通知。
 - **多组合管理**：Web 端左侧清单可拖拽排序，移动端长按拖拽排序、左滑编辑或删除；每个组合都带市场标签，支持改名、改描述、计划本金和删除。
 
 > 一个组合只装同一市场的标的：A 股与场内 ETF 共用沪深口径，港股、美股、场外基金各自独立。新建组合时不再询问市场，**第一笔调仓决定它的市场**，之后调仓只展示同一市场的标的，金额口径也就始终单一。
@@ -45,13 +45,16 @@ CrazyGame 把你“如果当时买了这只股票，现在赚了多少”的想�
 - **上下文可以是标的，也可以是整个组合**：左栏或移动端弹层按“组合 / 标的”分组，点一下就切换；从自选卡片的“看详情”里点“AI 问股”，会自动把那只标的带过来。
 - **结构化诊断报告**：围绕一只标的给出趋势、评分、支撑与压力、风险、催化剂、仓位建议和操作清单，报告会连同行情时间与数据质量说明一起展示。
 - **对话会带上真实成本**：提问时会把行情、持仓与成本一并提供给模型，回答可以直接说“这套持仓现在风险在哪”。
-- **新闻与热点可作参考**：服务端在可用时附带公开新闻与公告检索结果，并在上下文里标明数据时间与局限。
-- **流式输出与会话历史**：回答边生成边显示；最近的会话可以回看，移动端的诊断报告还会进入消息中心。
+- **新闻与热点联动**：默认零配置接入东财公开新闻、公司公告与 7×24 快讯，并可在设置中选配 Bocha（博查）或 Tavily 增强搜索，同时服务于组合日报与移动端总览「情绪与热点」；从热点详情点「问 AI 这件事的影响」时，AI 会以精炼模式直出“市场解读 / 情绪与影响 / 波及板块 / 操作建议”四点结论，不复读原文、不混入无关账户快照。
+- **流式输出、工具调用与会话历史**：回答边生成边显示，移动端对话支持按需调用本地行情、趋势、资讯与组合健康度工具；最近的会话可随时回看、左滑删除或一键开启新对话，诊断报告还会同步进入消息中心。
 - **没有配置 LLM 时**：AI 页会明确提示去哪里配置，并说明能做什么；所有模型配置只存本机，接口不会返回明文。
 
 ### 总览
 
-总览把今天最需要看的东西放在第一屏：组合排行（累计收益 / 今日涨幅）、订阅日报里的今日仓位解读、未读消息，以及自选里今天涨跌最大的四只标的。Web 端顶部另有组合合计的市值、今日盈亏、累计盈亏、投入本金与仓位；移动端把排行和解读放得更靠前。每张卡片独立请求、独立失败，一个接口出错不会拖垮整个页面。
+总览把今天最需要看的东西放在第一屏，每张卡片独立请求、独立失败，单个接口出错不会拖垮整个页面：
+
+- **Web 端**：顶部展示组合合计（市值、今日盈亏、累计盈亏、投入本金与仓位），下方依次为组合排行（累计收益 / 今日涨幅）、订阅日报里的今日仓位解读、未读消息与自选异动。
+- **移动端**：首屏聚焦「组合排行」「今日仓位解读」以及横向卡片滑动的「情绪与热点 · Top 5」——优先匹配你自选与模拟组合相关的市场热点，不足 5 条自动补全全市场大事件；点击任意卡片可查看情绪/板块标签、来源时间与摘要，并一键交给 AI 做四点精炼解读。
 
 ### 自选
 
@@ -63,7 +66,7 @@ CrazyGame 把你“如果当时买了这只股票，现在赚了多少”的想�
 
 ### 设置与本地数据
 
-界面语言（默认简体中文）、深色主题、LLM 配置与连接测试、视觉模型、推送渠道都在设置页完成。LLM Key 与通知凭据在本机加密存储，任何接口都不会返回明文；移动端还使用 Android Keystore 加密整个本地状态。
+界面语言（默认简体中文）、深色主题、LLM 配置与连接测试、视觉模型、新闻与热点源（东财免费源 + 可选 Bocha / Tavily 增强检索与连通性测试）以及推送渠道都在设置页完成。LLM Key、资讯 API Key 与通知凭据在本机加密存储，任何接口都不会返回明文；移动端还使用 Android Keystore 加密整个本地状态。
 
 ## Web 端
 
@@ -120,72 +123,84 @@ CrazyGame 把你“如果当时买了这只股票，现在赚了多少”的想�
 
 ## 移动端
 
-Android 客户端使用独立的移动端界面（`frontend/mobile`），不是把 Web 页面直接塞进手机。五个主 Tab 是总览、自选、组合、AI 诊股和提醒，设置从右上角进入；组合支持长按拖拽排序、左滑编辑或删除，调仓支持多笔暂存，提醒支持批量处理。
+Android 客户端使用独立的移动端界面（`frontend/mobile`），不是把 Web 页面直接塞进手机。五个主 Tab 是总览、自选、组合、AI 诊股和提醒，设置从右上角进入；总览底部提供可横向滑动的「情绪与热点 · Top 5」卡片并支持一键问 AI，组合支持长按拖拽排序、左滑编辑或删除与结构化日报详情，调仓支持多笔暂存，提醒支持批量处理。
 
-移动端的数据留在手机本地：组合、调仓、总览、日报、收件箱、提醒规则和 AI 配置都不会上传，也不与 Web 自动同步。系统后台任务会定时检查提醒，并在 A 股交易日 16:30 提醒查看组合日报；打开 App 时会补生成当天尚未生成的日报。
+移动端的数据留在手机本地：组合、调仓、总览、日报、收件箱、提醒规则、AI 与新闻源配置都不会上传，也不与 Web 自动同步。系统后台任务会定时检查提醒，并在 A 股交易日 16:30 提醒查看组合日报；打开 App 时会补生成当天尚未生成的日报。
 
 <p align="center">
-  <a href="https://github.com/panvv-ai/CrazyGame/releases/download/mobile-v1.4.6/CrazyGame-v1.4.6.apk">
-    <img alt="下载 Android APK v1.4.6" src="https://img.shields.io/badge/Download-Android%20APK%20v1.4.6-3DDC84?logo=android&logoColor=white">
+  <a href="https://github.com/panvv-ai/CrazyGame/releases/download/mobile-v1.6.0/CrazyGame-v1.6.0.apk">
+    <img alt="下载 Android APK v1.6.0" src="https://img.shields.io/badge/Download-Android%20APK%20v1.6.0-3DDC84?logo=android&logoColor=white">
   </a>
 </p>
 
-> **[下载 CrazyGame v1.4.6 APK](https://github.com/panvv-ai/CrazyGame/releases/download/mobile-v1.4.6/CrazyGame-v1.4.6.apk)**（约 3.6 MB，Android 8.0 及以上）
+> **[下载 CrazyGame v1.6.0 APK](https://github.com/panvv-ai/CrazyGame/releases/download/mobile-v1.6.0/CrazyGame-v1.6.0.apk)**（约 3.6 MB，Android 8.0 及以上）
 >
-> 历史版本和 SHA-256 校验文件见 [Releases](https://github.com/panvv-ai/CrazyGame/releases)。
+> 历史版本见 [Releases](https://github.com/panvv-ai/CrazyGame/releases)。
 
 <table>
   <tr>
     <td width="50%">
-      <img src="docs/images/mobile-overview.jpg" alt="移动端总览：组合排行、今日解读与自选异动" width="100%">
+      <img src="docs/images/mobile-overview.jpg" alt="移动端总览：组合排行、今日仓位解读与情绪热点 Top 5" width="100%">
     </td>
+    <td width="50%">
+      <img src="docs/images/mobile-new-detail.jpg" alt="移动端热点详情：情绪/板块标签、来源时间与一键问 AI" width="100%">
+    </td>
+  </tr>
+  <tr>
+    <td align="center">总览：组合排行、今日仓位解读与情绪热点 Top 5</td>
+    <td align="center">热点详情：情绪/板块标签、来源时间与一键问 AI</td>
+  </tr>
+  <tr>
     <td width="50%">
       <img src="docs/images/mobile-watchlist.jpg" alt="移动端自选：跨市场检索、分组与截图识别" width="100%">
     </td>
-  </tr>
-  <tr>
-    <td align="center">总览：组合排行、今日解读与自选异动</td>
-    <td align="center">自选：跨市场检索、分组与截图识别</td>
-  </tr>
-  <tr>
     <td width="50%">
       <img src="docs/images/mobile-portfolio.jpg" alt="移动端组合详情：四项指标、收益曲线与持仓" width="100%">
     </td>
+  </tr>
+  <tr>
+    <td align="center">自选：跨市场检索、分组与截图识别</td>
+    <td align="center">组合详情：四项指标、收益曲线与持仓</td>
+  </tr>
+  <tr>
     <td width="50%">
-      <img src="docs/images/mobile-trade.jpg" alt="移动端调仓：方向、额度、成交价与暂存" width="100%">
+      <img src="docs/images/mobile-trade.jpg" alt="移动端调仓：方向、额度、成交价与多笔暂存" width="100%">
+    </td>
+    <td width="50%">
+      <img src="docs/images/mobile-daily-report-detail.jpg" alt="移动端日报详情：持仓健康度评分、相关性扣分与调仓建议" width="100%">
     </td>
   </tr>
   <tr>
-    <td align="center">组合详情：四项指标、收益曲线与持仓</td>
     <td align="center">调仓：方向、额度、成交价与多笔暂存</td>
+    <td align="center">日报详情：持仓健康度评分、相关性扣分与调仓建议</td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="docs/images/mobile-ai.jpg" alt="移动端 AI 诊股：标的或组合作为上下文" width="100%">
+      <img src="docs/images/mobile-ai.jpg" alt="移动端 AI 诊股：组合/标的诊股与热点四点精炼解读" width="100%">
     </td>
     <td width="50%">
       <img src="docs/images/mobile-alerts.jpg" alt="移动端提醒：标的规则、订阅与消息中心" width="100%">
     </td>
   </tr>
   <tr>
-    <td align="center">AI 诊股：标的或组合作为上下文</td>
+    <td align="center">AI 诊股：组合/标的诊股与热点精炼解读</td>
     <td align="center">提醒：标的规则、订阅与消息中心</td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="docs/images/mobile-settings.jpg" alt="移动端设置：语言、AI 服务与推送渠道" width="100%">
+      <img src="docs/images/mobile-settings.jpg" alt="移动端设置：语言、AI 服务、新闻与热点源及推送渠道" width="100%">
     </td>
     <td width="50%">
       <img src="docs/images/mobile-llm.jpg" alt="移动端 AI 服务：Base URL、模型与密钥仅存本机" width="100%">
     </td>
   </tr>
   <tr>
-    <td align="center">设置：语言、AI 服务与推送渠道</td>
+    <td align="center">设置：语言、AI 服务、新闻热点源与推送渠道</td>
     <td align="center">AI 服务：地址、模型与密钥仅存本机</td>
   </tr>
 </table>
 
-从源码构建：`make android-debug` 或 `make android-release`，产物在 `android/build/dist/CrazyGame-v<版本>.apk`。
+从源码构建：`make android-debug` 或 `make android-release`，发版脚本 `./release-android.sh <版本>` 会将签名 APK 与 AAB 输出至 `android/build/dist/`。
 
 ## 技术栈
 
@@ -198,6 +213,7 @@ Android 客户端使用独立的移动端界面（`frontend/mobile`），不是�
 | Web 前端 | React 18、TypeScript、Vite、i18next |
 | 移动端 | Kotlin WebView、React 18、WorkManager、Android Keystore |
 | 图表 | lightweight-charts |
+| 资讯与热点 | 东方财富 7×24 快讯/资讯、Bocha（博查）、Tavily（可选） |
 | AI | OpenAI 兼容 Chat Completions、Tool Calls、流式输出、图片输入 |
 | 通知 | 飞书自定义机器人、阿里云短信、Android 本地通知 |
 | 部署 | Docker Compose |
@@ -221,8 +237,8 @@ CrazyGame 不需要环境配置文件。语言、LLM 和通知渠道都在设置
 - 填写服务商提供的 Base URL、API Key 和模型 ID；视觉模型可留空继承主模型。建议先运行连接测试，再保存。
 - 未配置 LLM 时，组合日报只生成纯数据版，AI 诊股页会显示配置引导。
 - 组合日报按组合订阅：在组合详情或“提醒”页切换，未订阅的组合不会生成。
-- 公开新闻与公告检索在可用时自动附带；如需关闭，可在启动环境中设置 `NEWS_ENABLED=false`。
-- Android 端的 AI 配置入口在“设置 → AI 服务”，密钥保存在手机本地。
+- 新闻与热点检索默认使用免费东财公开源，同时服务于总览「情绪与热点」与组合日报；可在“设置 → 新闻与热点”切换开启状态或选配 Bocha（博查）/ Tavily 密钥（Web 端也可在启动环境中设置 `NEWS_ENABLED=false` 关闭）。
+- Android 端的 AI 与新闻源配置入口在“设置 → AI 服务 / 新闻与热点”，所有密钥均保存在手机本地。
 
 ## 项目结构
 
@@ -245,7 +261,8 @@ CrazyGame 不需要环境配置文件。语言、LLM 和通知渠道都在设置
 ├── docs/
 │   ├── README.en.md
 │   └── images/
-├── docker-start.sh       # 一键构建与部署
+├── docker-start.sh       # Web 端一键构建与部署
+├── release-android.sh    # Android 签名构建、打包与发版
 ├── compose.yaml
 ├── Dockerfile
 └── Makefile
