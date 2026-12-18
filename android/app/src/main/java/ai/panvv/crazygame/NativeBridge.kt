@@ -37,7 +37,7 @@ class NativeBridge(
 ) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
         .build()
     private val executor = Executors.newCachedThreadPool()
     private val calls = ConcurrentHashMap<String, okhttp3.Call>()
@@ -164,9 +164,23 @@ class NativeBridge(
         vision: Boolean,
         configJson: String
     ) {
+        streamAiWithOptions(id, messagesJson, vision, configJson, "{}")
+    }
+
+    @JavascriptInterface
+    fun streamAiWithOptions(
+        id: String,
+        messagesJson: String,
+        vision: Boolean,
+        configJson: String,
+        optionsJson: String
+    ) {
         executor.execute {
+            var activeCall: okhttp3.Call? = null
             try {
                 val config = JSONObject(configJson.ifBlank { "{}" })
+                val options = runCatching { JSONObject(optionsJson.ifBlank { "{}" }) }
+                    .getOrDefault(JSONObject())
                 val baseUrl = config.optString("base_url").trimEnd('/')
                 val apiKey = config.optString("api_key")
                 val model = if (vision) {
@@ -182,6 +196,17 @@ class NativeBridge(
                     .put("model", model)
                     .put("stream", true)
                     .put("messages", JSONArray(messagesJson))
+                options.optJSONArray("tools")?.takeIf { it.length() > 0 }?.let { tools ->
+                    payload.put("tools", tools)
+                    payload.put("tool_choice", "auto")
+                }
+                options.optJSONObject("response_format")?.let { format ->
+                    payload.put("response_format", format)
+                }
+                if (options.has("temperature") && !options.isNull("temperature")) {
+                    payload.put("temperature", options.optDouble("temperature"))
+                }
+
                 val request = Request.Builder()
                     .url("$baseUrl/chat/completions")
                     .header("Authorization", "Bearer $apiKey")
@@ -189,19 +214,36 @@ class NativeBridge(
                     .post(payload.toString().toRequestBody("application/json".toMediaType()))
                     .build()
                 val call = client.newCall(request)
+                activeCall = call
                 calls[id] = call
                 call.execute().use { response ->
                     if (!response.isSuccessful) {
+                        val rawError = runCatching { response.body?.string().orEmpty() }
+                            .getOrDefault("")
+                        val detail = runCatching {
+                            val obj = JSONObject(rawError)
+                            obj.optJSONObject("error")?.optString("message")
+                                ?.ifBlank { obj.optString("message") }
+                                ?: rawError
+                        }.getOrDefault(rawError).trim().take(220)
                         val code = when (response.code) {
+                            400, 422 -> "ai_bad_request"
                             401, 403 -> "ai_auth_failed"
                             429 -> "ai_rate_limited"
                             else -> "ai_provider_error"
                         }
-                        emitAi(id, JSONObject().put("type", "error").put("code", code))
+                        emitAi(
+                            id,
+                            JSONObject()
+                                .put("type", "error")
+                                .put("code", code)
+                                .put("status", response.code)
+                                .put("message", detail)
+                        )
                         return@execute
                     }
                     val source = response.body!!.source()
-                    var emitted = false
+                    val toolCallsByIndex = linkedMapOf<Int, MutableMap<String, String>>()
                     source.use { bufferedSource ->
                         while (!bufferedSource.exhausted()) {
                             val line = bufferedSource.readUtf8Line() ?: break
@@ -212,13 +254,30 @@ class NativeBridge(
                             val delta = parsed.optJSONArray("choices")
                                 ?.optJSONObject(0)
                                 ?.optJSONObject("delta")
-                            val content = if (delta != null && !delta.isNull("content")) {
+                                ?: continue
+
+                            val reasoning = when {
+                                !delta.isNull("reasoning_content") ->
+                                    delta.optString("reasoning_content")
+                                !delta.isNull("reasoning") ->
+                                    delta.optString("reasoning")
+                                else -> ""
+                            }
+                            if (reasoning.isNotEmpty()) {
+                                emitAi(
+                                    id,
+                                    JSONObject()
+                                        .put("type", "reasoning")
+                                        .put("content", reasoning)
+                                )
+                            }
+
+                            val content = if (!delta.isNull("content")) {
                                 delta.optString("content")
                             } else {
                                 ""
                             }
                             if (content.isNotEmpty()) {
-                                emitted = true
                                 emitAi(
                                     id,
                                     JSONObject()
@@ -226,21 +285,84 @@ class NativeBridge(
                                         .put("content", content)
                                 )
                             }
+
+                            val deltaTools = delta.optJSONArray("tool_calls")
+                            if (deltaTools != null) {
+                                for (i in 0 until deltaTools.length()) {
+                                    val tc = deltaTools.optJSONObject(i) ?: continue
+                                    val idx = tc.optInt("index", i)
+                                    val entry = toolCallsByIndex.getOrPut(idx) {
+                                        mutableMapOf(
+                                            "id" to "",
+                                            "name" to "",
+                                            "arguments" to ""
+                                        )
+                                    }
+                                    val tcId = tc.optString("id")
+                                    if (tcId.isNotEmpty()) entry["id"] = tcId
+                                    val fn = tc.optJSONObject("function")
+                                    if (fn != null) {
+                                        val fnName = fn.optString("name")
+                                        if (fnName.isNotEmpty()) {
+                                            entry["name"] = (entry["name"] ?: "") + fnName
+                                        }
+                                        val fnArgs = fn.optString("arguments")
+                                        if (fnArgs.isNotEmpty()) {
+                                            entry["arguments"] = (entry["arguments"] ?: "") + fnArgs
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
+
+                    if (toolCallsByIndex.isNotEmpty()) {
+                        val arr = JSONArray()
+                        for ((idx, entry) in toolCallsByIndex) {
+                            val name = entry["name"].orEmpty()
+                            if (name.isBlank()) continue
+                            arr.put(
+                                JSONObject()
+                                    .put("id", entry["id"].orEmpty().ifBlank { "call_$idx" })
+                                    .put("type", "function")
+                                    .put(
+                                        "function",
+                                        JSONObject()
+                                            .put("name", name)
+                                            .put("arguments", entry["arguments"].orEmpty().ifBlank { "{}" })
+                                    )
+                            )
+                        }
+                        if (arr.length() > 0) {
+                            emitAi(
+                                id,
+                                JSONObject()
+                                    .put("type", "tool_calls")
+                                    .put("tool_calls", arr)
+                            )
+                        }
+                    }
+
                     emitAi(
                         id,
                         JSONObject()
                             .put("type", "done")
-                            .put("content", if (emitted) "" else "")
+                            .put("content", "")
                     )
                 }
             } catch (error: Exception) {
+                if (activeCall?.isCanceled() == true) {
+                    return@execute
+                }
                 emitAi(
                     id,
                     JSONObject()
                         .put("type", "error")
-                        .put("code", if (error is java.net.SocketTimeoutException) "ai_timeout" else "ai_unreachable")
+                        .put(
+                            "code",
+                            if (error is java.net.SocketTimeoutException) "ai_timeout" else "ai_unreachable"
+                        )
+                        .put("message", error.message.orEmpty().take(200))
                 )
             } finally {
                 calls.remove(id)
@@ -294,6 +416,10 @@ class NativeBridge(
     @JavascriptInterface
     fun sendNotification(channelJson: String, title: String, body: String): String =
         NotificationSender.send(JSONObject(channelJson), title, body).toString()
+
+    @JavascriptInterface
+    fun sendFeishuCard(channelJson: String, cardJson: String): String =
+        NotificationSender.sendFeishuCard(JSONObject(channelJson), cardJson).toString()
 
     @JavascriptInterface
     fun requestNotificationPermission() {

@@ -28,27 +28,50 @@ object NotificationSender {
         }
     }
 
+    fun sendFeishuCard(channel: JSONObject, cardJson: String): JSONObject {
+        if (channel.optString("type") != "feishu") {
+            return JSONObject().put("ok", false).put("error", "unsupported_channel")
+        }
+        val config = channel.optJSONObject("config") ?: JSONObject()
+        val webhook = config.optString("webhook_url")
+        if (webhook.isBlank()) return JSONObject().put("ok", false).put("error", "missing_webhook")
+        val card = runCatching { JSONObject(cardJson) }.getOrElse {
+            return JSONObject().put("ok", false).put("error", "invalid_card_json")
+        }
+        val payload = JSONObject()
+            .put("msg_type", "interactive")
+            .put("card", card)
+        applyFeishuSignature(payload, config.optString("secret"))
+        val request = Request.Builder()
+            .url(webhook)
+            .post(payload.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        return execute(request)
+    }
+
     private fun sendFeishu(config: JSONObject, title: String, body: String): JSONObject {
         val webhook = config.optString("webhook_url")
         if (webhook.isBlank()) return JSONObject().put("ok", false).put("error", "missing_webhook")
         val payload = JSONObject()
             .put("msg_type", "text")
             .put("content", JSONObject().put("text", "$title\n$body"))
-        val secret = config.optString("secret")
-        if (secret.isNotBlank()) {
-            val timestamp = System.currentTimeMillis().toString()
-            val sign = hmac(
-                "HmacSHA256",
-                "$timestamp\n$secret".toByteArray(),
-                ByteArray(0)
-            )
-            payload.put("timestamp", timestamp).put("sign", sign)
-        }
+        applyFeishuSignature(payload, config.optString("secret"))
         val request = Request.Builder()
             .url(webhook)
             .post(payload.toString().toRequestBody("application/json".toMediaType()))
             .build()
         return execute(request)
+    }
+
+    private fun applyFeishuSignature(payload: JSONObject, secret: String) {
+        if (secret.isBlank()) return
+        val timestamp = (System.currentTimeMillis() / 1000L).toString()
+        val sign = hmac(
+            "HmacSHA256",
+            "$timestamp\n$secret".toByteArray(),
+            ByteArray(0)
+        )
+        payload.put("timestamp", timestamp).put("sign", sign)
     }
 
     private fun sendAliyunSms(config: JSONObject, title: String, body: String): JSONObject {
@@ -105,7 +128,8 @@ object NotificationSender {
                 val parsed = runCatching { JSONObject(text) }.getOrDefault(JSONObject())
                 val ok = response.isSuccessful &&
                     (parsed.optString("Code").isBlank() || parsed.optString("Code") == "OK") &&
-                    (parsed.optInt("code", 0) == 0)
+                    (parsed.optInt("code", 0) == 0) &&
+                    (parsed.optInt("StatusCode", 0) == 0)
                 JSONObject()
                     .put("ok", ok)
                     .put("status", response.code)

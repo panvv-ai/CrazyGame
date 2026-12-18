@@ -14,6 +14,7 @@ export type Route =
   | { view: 'portfolioDetail'; id: number }
   | { view: 'settings' }
   | { view: 'aiSettings' }
+  | { view: 'newsSettings' }
 
 export interface DetailInstrument {
   instrument_id: number

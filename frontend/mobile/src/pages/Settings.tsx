@@ -11,9 +11,11 @@ import { useMobile } from '../context'
 export function Settings({
   onBack,
   onOpenAI,
+  onOpenNews,
 }: {
   onBack: () => void
   onOpenAI: () => void
+  onOpenNews: () => void
 }) {
   const { t, i18n } = useTranslation()
   const { settings, setSettings, openModal } = useMobile()
@@ -99,6 +101,28 @@ export function Settings({
                   {local?.ai.api_key
                     ? t('mobile.aiConfigured')
                     : t('mobile.aiNotConfigured')}
+                </span>
+              </div>
+              <div className="control">
+                <ChevronRight size={16} />
+              </div>
+            </button>
+            <button type="button" className="set-row set-link" onClick={onOpenNews}>
+              <div className="label">
+                <strong>{t('settings.newsIntel')}</strong>
+                <span>
+                  {!local?.news || local.news.enabled
+                    ? local?.news?.provider &&
+                      local.news.provider !== 'eastmoney' &&
+                      local.news.api_key
+                      ? t('mobile.news.enhancedSummary', {
+                          provider:
+                            local.news.provider === 'bocha'
+                              ? t('settings.providerBocha')
+                              : t('settings.providerTavily'),
+                        })
+                      : t('mobile.news.freeSummary')
+                    : t('mobile.news.disabledSummary')}
                 </span>
               </div>
               <div className="control">

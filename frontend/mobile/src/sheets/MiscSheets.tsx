@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Sparkles } from 'lucide-react'
 
 import { api } from '../../../src/crazygame/api'
-import { MarkdownReport } from '../../../src/crazygame/components/MarkdownReport'
+import { PortfolioReportView } from '../components/PortfolioReportView'
 import {
   changeClass,
   formatPercent,
@@ -44,7 +44,10 @@ export function MessageSheet({
       }
     >
       <div className="report-box">
-        <MarkdownReport content={message.body} />
+        <PortfolioReportView
+          content={message.body}
+          payload={message.report_payload}
+        />
       </div>
     </Sheet>
   )

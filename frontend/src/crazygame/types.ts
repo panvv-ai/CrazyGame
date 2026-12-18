@@ -203,6 +203,7 @@ export interface AIChatMessage {
   metadata?: {
     tools?: Array<{ name: string; ok: boolean }>
   }
+  report_payload?: PortfolioReport['payload']
   created_at?: string
 }
 
@@ -212,12 +213,22 @@ export interface AIChatSession {
   message_count: number
   updated_at: string
   active_instrument: AIInstrument | null
+  active_portfolio?: {
+    id: number
+    name: string
+    scope: PortfolioScope
+  } | null
 }
 
 export interface AIChatSessionDetail {
   id: string
   title: string
   active_instrument: AIInstrument | null
+  active_portfolio?: {
+    id: number
+    name: string
+    scope: PortfolioScope
+  } | null
   messages: AIChatMessage[]
 }
 
@@ -340,6 +351,8 @@ export interface PortfolioReport {
       weight: number | null
       change_pct: number | null
     }>
+    analysis?: import('./portfolioReport').ReportAnalysis
+    structured?: import('./portfolioReport').StructuredReport
   }
 }
 
@@ -353,6 +366,7 @@ export interface InboxMessage {
   ref_id: number | null
   read_at: string | null
   created_at: string
+  report_payload?: PortfolioReport['payload']
 }
 
 export interface OverviewAggregate {
@@ -396,6 +410,7 @@ export interface OverviewInsight {
   generated_at: string
   content_markdown: string
   model_label: string
+  payload?: PortfolioReport['payload']
 }
 
 // Still referenced by the Android local store (mobileApi); the web client no longer uses these.

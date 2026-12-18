@@ -13,6 +13,7 @@ import {
   Send,
   Settings,
   Sparkles,
+  Square,
   Trash2,
 } from 'lucide-react'
 
@@ -23,9 +24,11 @@ import { formatDateTime, formatPercent, type Language } from '../../../src/crazy
 import type {
   AIChatSession,
   AISseEvent,
+  PortfolioReport,
   PortfolioSummary,
   WatchlistItem,
 } from '../../../src/crazygame/types'
+import { PortfolioReportView } from '../components/PortfolioReportView'
 import {
   ConfirmDialog,
   FullSheet,
@@ -49,6 +52,7 @@ type ChatContext =
 interface Bubble {
   role: 'user' | 'assistant'
   content: string
+  report_payload?: PortfolioReport['payload']
 }
 
 function HistoryRow({
@@ -159,7 +163,9 @@ function HistoryRow({
             {formatDateTime(session.updated_at, language)}
           </small>
         </span>
-        {session.active_instrument ? (
+        {session.active_portfolio ? (
+          <MarketTag scope={session.active_portfolio.scope} />
+        ) : session.active_instrument ? (
           <MarketTag
             market={session.active_instrument.market}
             assetType={session.active_instrument.asset_type}
@@ -192,7 +198,7 @@ export function AI({
   const [bubbles, setBubbles] = useState<Bubble[]>([])
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
-  const [report, setReport] = useState('')
+  const [stageText, setStageText] = useState('')
   const [error, setError] = useState('')
   const [contextOpen, setContextOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -206,6 +212,7 @@ export function AI({
   const threadRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const mirrorRef = useRef<HTMLDivElement>(null)
+  const abortRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
     let active = true
@@ -275,7 +282,13 @@ export function AI({
   useEffect(() => {
     const thread = threadRef.current
     if (thread) thread.scrollTop = thread.scrollHeight
-  }, [bubbles, report])
+  }, [bubbles, stageText])
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort()
+    }
+  }, [])
 
   useEffect(() => {
     if (!contextOpen) return
@@ -287,21 +300,46 @@ export function AI({
     return () => window.removeEventListener('crazygame:back', onBack)
   }, [contextOpen])
 
+  function stopGeneration(silent = false) {
+    if (abortRef.current) {
+      abortRef.current.abort()
+      abortRef.current = null
+      if (!silent) notify(t('mobile.aiStage.stopped'))
+    }
+    setStageText('')
+    setBusy(false)
+  }
+
   function selectContext(next: ChatContext) {
+    stopGeneration(true)
     setContext(next)
     setSessionId(undefined)
     setBubbles([])
-    setReport('')
     setContextOpen(false)
     setContextQuery('')
   }
 
+  function stageLabel(stage?: string, tool?: string) {
+    if (stage === 'thinking') return t('mobile.aiStage.thinking')
+    if (stage === 'tool') {
+      if (tool === 'get_quote_and_trend') return t('mobile.aiStage.toolQuote')
+      if (tool === 'get_holding_intel') return t('mobile.aiStage.toolIntel')
+      if (tool === 'get_portfolio_diagnosis') return t('mobile.aiStage.toolPortfolio')
+      if (tool === 'search_instrument') return t('mobile.aiStage.toolSearch')
+    }
+    return t('mobile.aiStage.context')
+  }
+
   function handleEvent(event: AISseEvent) {
     if (event.session_id) setSessionId(event.session_id)
+    if (event.type === 'stage') {
+      setStageText(stageLabel(event.stage, event.tool))
+    }
     if (event.type === 'delta' && typeof event.content === 'string') {
+      setStageText('')
       setBubbles((current) => {
         const last = current[current.length - 1]
-        if (last && last.role === 'assistant') {
+        if (last && last.role === 'assistant' && !last.report_payload) {
           return [
             ...current.slice(0, -1),
             { role: 'assistant', content: last.content + event.content },
@@ -310,12 +348,16 @@ export function AI({
         return [...current, { role: 'assistant', content: event.content as string }]
       })
     }
+    if (event.type === 'done') {
+      setStageText('')
+    }
     if (event.type === 'error') {
+      setStageText('')
       const code = typeof event.code === 'string' ? event.code : ''
       setError(
         code === 'ai_empty_answer'
           ? t('mobile.aiEmptyAnswer')
-          : typeof event.message === 'string'
+          : typeof event.message === 'string' && event.message
             ? event.message
             : t('common.unknownError')
       )
@@ -325,11 +367,14 @@ export function AI({
   async function send(value: string = draft) {
     const text = value.trim()
     if (!text || !context || busy) return
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
     setBusy(true)
+    setStageText(t('mobile.aiStage.context'))
     setError('')
     setDraft('')
     setBubbles((current) => [...current, { role: 'user', content: text }])
-    const controller = new AbortController()
     try {
       await aiApi.chatStream(
         {
@@ -342,8 +387,14 @@ export function AI({
         controller.signal
       )
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t('common.unknownError'))
+      if (!(reason instanceof Error && reason.name === 'AbortError')) {
+        setError(reason instanceof Error ? reason.message : t('common.unknownError'))
+      }
     } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null
+      }
+      setStageText('')
       setBusy(false)
       refreshSessions()
     }
@@ -363,9 +414,9 @@ export function AI({
   }
 
   function startNewChat() {
+    stopGeneration(true)
     setSessionId(undefined)
     setBubbles([])
-    setReport('')
     setError('')
     setDraft('')
     setHistoryOpen(false)
@@ -380,9 +431,9 @@ export function AI({
       setDeleteSessionId(null)
       setSwipedSessionId(null)
       if (sessionId === id) {
+        stopGeneration(true)
         setSessionId(undefined)
         setBubbles([])
-        setReport('')
         setError('')
       }
     } catch {
@@ -391,33 +442,58 @@ export function AI({
   }
 
   async function generateReport() {
-    if (!context || context.kind !== 'portfolio') return
+    if (!context || context.kind !== 'portfolio' || busy) return
     setBusy(true)
+    setError('')
+    setStageText(t('mobile.aiStage.toolPortfolio'))
     try {
-      const payload = await aiApi.portfolioReport(context.id)
-      setReport(payload.content_markdown)
+      const payload = (await aiApi.portfolioReport(context.id, sessionId)) as PortfolioReport & {
+        session_id?: string
+      }
+      if (payload.session_id) setSessionId(payload.session_id)
+      setBubbles((current) => [
+        ...current,
+        {
+          role: 'assistant',
+          content: payload.content_markdown,
+          report_payload: payload.payload,
+        },
+      ])
       window.dispatchEvent(new CustomEvent('crazygame:inbox-changed'))
       refreshUnread()
+      refreshSessions()
       bump()
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : t('common.unknownError'))
     } finally {
+      setStageText('')
       setBusy(false)
     }
   }
 
   async function openSession(session: AIChatSession) {
     try {
+      stopGeneration(true)
       const payload = await aiApi.session(session.id)
       setSessionId(payload.id)
       setBubbles(
         payload.messages
           .filter((message) => message.role === 'user' || message.role === 'assistant')
-          .map((message) => ({ role: message.role, content: message.content }))
+          .map((message) => ({
+            role: message.role,
+            content: message.content,
+            report_payload: message.report_payload,
+          }))
       )
-      setReport('')
-      const instrument = payload.active_instrument
-      if (instrument) {
+      if (payload.active_portfolio) {
+        setContext({
+          kind: 'portfolio',
+          id: payload.active_portfolio.id,
+          name: payload.active_portfolio.name,
+          scope: payload.active_portfolio.scope,
+        })
+      } else if (payload.active_instrument) {
+        const instrument = payload.active_instrument
         setContext({
           kind: 'instrument',
           id: instrument.instrument_id ?? instrument.id ?? 0,
@@ -570,24 +646,30 @@ export function AI({
               {t('ai.goSettings')}
             </button>
           </div>
-        ) : bubbles.length || report ? (
+        ) : bubbles.length || stageText ? (
           <>
             {bubbles.map((bubble, index) => (
               <div className={`bubble ${bubble.role}`} key={index}>
                 {bubble.role === 'assistant' ? (
                   <div className="report-box">
-                    <MarkdownReport content={bubble.content} />
+                    {bubble.report_payload ? (
+                      <PortfolioReportView
+                        content={bubble.content}
+                        payload={bubble.report_payload}
+                      />
+                    ) : (
+                      <MarkdownReport content={bubble.content} />
+                    )}
                   </div>
                 ) : (
                   bubble.content
                 )}
               </div>
             ))}
-            {report ? (
-              <div className="bubble assistant">
-                <div className="report-box">
-                  <MarkdownReport content={report} />
-                </div>
+            {stageText ? (
+              <div className="ai-stage-pill" role="status">
+                <span className="ai-stage-dot" />
+                <span>{stageText}</span>
               </div>
             ) : null}
           </>
@@ -627,15 +709,26 @@ export function AI({
               </button>
             ) : null}
           </div>
-          <button
-            type="button"
-            className="send-btn"
-            onClick={() => void send()}
-            disabled={busy}
-            aria-label={t('ai.send')}
-          >
-            <Send size={19} />
-          </button>
+          {busy ? (
+            <button
+              type="button"
+              className="send-btn is-stop"
+              onClick={() => stopGeneration(false)}
+              aria-label={t('mobile.aiStage.stop')}
+            >
+              <Square size={15} fill="currentColor" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="send-btn"
+              onClick={() => void send()}
+              disabled={!draft.trim() || !context}
+              aria-label={t('ai.send')}
+            >
+              <Send size={19} />
+            </button>
+          )}
         </div>
       )}
       </div>

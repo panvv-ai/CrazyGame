@@ -175,9 +175,9 @@ export const aiApi = {
     signal?: AbortSignal
   ) => streamRequest('/ai/chat/stream', body, onEvent, signal),
 
-  portfolioReport: (portfolioId: number) =>
+  portfolioReport: (portfolioId: number, sessionId?: string) =>
     isNativeCrazyGame()
-      ? mobilePortfolioReport(portfolioId)
+      ? mobilePortfolioReport(portfolioId, undefined, sessionId)
       : jsonRequest<PortfolioReport>(`/ai/portfolio/${portfolioId}/report`, {
           method: 'POST',
         }),

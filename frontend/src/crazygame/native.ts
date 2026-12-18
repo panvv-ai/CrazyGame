@@ -3,10 +3,42 @@ export interface NativeHttpResult {
   body: string
 }
 
+export interface NativeToolCall {
+  id: string
+  type: 'function'
+  function: {
+    name: string
+    arguments: string
+  }
+}
+
+export interface NativeAiOptions {
+  tools?: Array<Record<string, unknown>>
+  response_format?: Record<string, unknown>
+  temperature?: number
+}
+
 export interface NativeAiEvent {
-  type: 'delta' | 'done' | 'error'
+  type: 'delta' | 'reasoning' | 'tool_calls' | 'done' | 'error'
   content?: string
   code?: string
+  message?: string
+  status?: number
+  tool_calls?: NativeToolCall[]
+}
+
+export class NativeAiError extends Error {
+  code: string
+  status?: number
+  detail?: string
+
+  constructor(code: string, message?: string, status?: number) {
+    super(message || code)
+    this.name = 'NativeAiError'
+    this.code = code
+    this.status = status
+    this.detail = message
+  }
 }
 
 export interface CrazyGameNativeBridge {
@@ -26,8 +58,16 @@ export interface CrazyGameNativeBridge {
     vision: boolean,
     configJson: string
   ): void
+  streamAiWithOptions?: (
+    id: string,
+    messagesJson: string,
+    vision: boolean,
+    configJson: string,
+    optionsJson: string
+  ) => void
   notify(title: string, body: string, messageId: string): void
   sendNotification(channelJson: string, title: string, body: string): string
+  sendFeishuCard?: (channelJson: string, cardJson: string) => string
   requestNotificationPermission(): void
   pickAlbumImage?: (id: string) => void
   scheduleAlerts(enabled: boolean, intervalMinutes: number): void
@@ -175,10 +215,16 @@ export function nativeAiStream(
   onEvent: (event: NativeAiEvent) => void,
   signal?: AbortSignal,
   config?: object,
-  vision = false
+  vision = false,
+  options?: NativeAiOptions
 ): Promise<void> {
   const bridge = nativeBridge()
   if (!bridge) return Promise.reject(new Error('native_bridge_unavailable'))
+  if (signal?.aborted) {
+    const error = new Error('aborted')
+    error.name = 'AbortError'
+    return Promise.reject(error)
+  }
   const id = `ai-${Date.now()}-${Math.random().toString(36).slice(2)}`
   return new Promise((resolve, reject) => {
     let settled = false
@@ -197,7 +243,15 @@ export function nativeAiStream(
       onEvent: (event) => {
         onEvent(event)
         if (event.type === 'done') finish()
-        if (event.type === 'error') fail(new Error(event.code || 'ai_stream_failed'))
+        if (event.type === 'error') {
+          fail(
+            new NativeAiError(
+              event.code || 'ai_stream_failed',
+              event.message,
+              event.status
+            )
+          )
+        }
       },
       reject: fail,
     })
@@ -211,11 +265,21 @@ export function nativeAiStream(
       },
       { once: true }
     )
-    bridge.streamAi(
-      id,
-      JSON.stringify(messages),
-      vision,
-      JSON.stringify(config ?? {})
-    )
+    if (options && bridge.streamAiWithOptions) {
+      bridge.streamAiWithOptions(
+        id,
+        JSON.stringify(messages),
+        vision,
+        JSON.stringify(config ?? {}),
+        JSON.stringify(options)
+      )
+    } else {
+      bridge.streamAi(
+        id,
+        JSON.stringify(messages),
+        vision,
+        JSON.stringify(config ?? {})
+      )
+    }
   })
 }

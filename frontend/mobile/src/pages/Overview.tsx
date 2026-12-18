@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { ChevronRight, Settings } from 'lucide-react'
 
 import { api } from '../../../src/crazygame/api'
-import { MarkdownReport } from '../../../src/crazygame/components/MarkdownReport'
+import { PortfolioReportView } from '../components/PortfolioReportView'
 import {
   changeClass,
   formatMoney,
@@ -178,9 +178,11 @@ export function Overview({
               <p className="loading-line">{t('common.loading')}</p>
             ) : insight ? (
               <>
-                <div className="report-clamp">
-                  <MarkdownReport content={insight.content_markdown} />
-                </div>
+                <PortfolioReportView
+                  content={insight.content_markdown}
+                  payload={insight.payload}
+                  compact
+                />
                 <div className="insight-foot">
                   <span>
                     {insight.model_label || 'CrazyGame'} · {insight.trade_date}

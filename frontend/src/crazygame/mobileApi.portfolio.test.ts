@@ -77,6 +77,16 @@ function stateFixture() {
 }
 
 let mobileApiRequest: typeof import('./mobileApi').mobileApiRequest
+let mobileChatStream: typeof import('./mobileApi').mobileChatStream
+let mobileSession: typeof import('./mobileApi').mobileSession
+const sentFeishuCards: Array<{ channel: string; card: string }> = []
+let aiStreamHandler:
+  | ((
+      id: string,
+      messagesJson: string,
+      optionsJson: string
+    ) => void)
+  | null = null
 
 beforeAll(async () => {
   let raw = JSON.stringify(stateFixture())
@@ -96,9 +106,24 @@ beforeAll(async () => {
       }, 0)
     },
     cancelRequest: () => undefined,
-    streamAi: () => undefined,
+    streamAi: (id: string, messagesJson: string) => {
+      aiStreamHandler?.(id, messagesJson, '{}')
+    },
+    streamAiWithOptions: (
+      id: string,
+      messagesJson: string,
+      _vision: boolean,
+      _configJson: string,
+      optionsJson: string
+    ) => {
+      aiStreamHandler?.(id, messagesJson, optionsJson)
+    },
     notify: () => undefined,
     sendNotification: () => '{"ok":false}',
+    sendFeishuCard: (channelJson: string, cardJson: string) => {
+      sentFeishuCards.push({ channel: channelJson, card: cardJson })
+      return '{"ok":true}'
+    },
     requestNotificationPermission: () => undefined,
     scheduleAlerts: () => undefined,
     exportState: () => '',
@@ -107,6 +132,8 @@ beforeAll(async () => {
   window.CrazyGameNative = bridge as unknown as Window['CrazyGameNative']
   const module = await import('./mobileApi')
   mobileApiRequest = module.mobileApiRequest
+  mobileChatStream = module.mobileChatStream
+  mobileSession = module.mobileSession
 })
 
 async function request<T>(path: string, init: RequestInit = {}) {
@@ -179,33 +206,65 @@ describe('mobile local portfolio API', () => {
     expect(ranking.items[0].total_pnl_pct).toBe(10)
   })
 
-  it('generates a data-only daily report and an inbox message', async () => {
+  it('generates a v2 structured daily report, inbox message, and Feishu interactive card', async () => {
+    const feishu = await request<{ id: number }>('/channels', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: '飞书投研群',
+        type: 'feishu',
+        config: { webhook_url: 'https://open.feishu.cn/open-apis/bot/v2/hook/test' },
+        enabled: true,
+      }),
+    })
     await request<PortfolioDetail>('/portfolios/1', {
       method: 'PUT',
       body: JSON.stringify({ report_subscribed: true }),
+    })
+    await request<PortfolioSummary>('/portfolios/1/subscription', {
+      method: 'PUT',
+      body: JSON.stringify({
+        push_enabled: true,
+        channel_ids: [feishu.id],
+        frequency_days: 1,
+      }),
     })
     const report = await request<PortfolioReport>('/portfolios/1/report/run', {
       method: 'POST',
       body: JSON.stringify({ trade_date: '2026-01-04' }),
     })
     expect(report.status).toBe('success')
-    expect(report.content_markdown).toContain('今日概览')
+    expect(report.content_markdown).toContain('核心调仓建议')
+    expect(report.content_markdown).not.toContain('目标路径')
+    expect(report.content_markdown).not.toContain('今日无调仓')
+    expect(report.payload.structured?.version).toBe(2)
+    expect(report.payload.structured?.action_items.length).toBeGreaterThan(0)
     expect(report.payload.streak).toBe(2)
+
+    expect(sentFeishuCards).toHaveLength(1)
+    const parsedCard = JSON.parse(sentFeishuCards[0].card) as { schema: string }
+    expect(parsedCard.schema).toBe('2.0')
 
     const latest = await request<PortfolioReport>('/portfolios/1/report/latest')
     expect(latest.id).toBe(report.id)
 
     const inbox = await request<{
-      items: Array<{ kind: string; title: string; read_at: string | null }>
+      items: Array<{
+        kind: string
+        title: string
+        read_at: string | null
+        report_payload?: PortfolioReport['payload']
+      }>
       unread_count: number
     }>('/inbox')
     expect(inbox.unread_count).toBe(1)
     expect(inbox.items[0].kind).toBe('report')
     expect(inbox.items[0].title).toContain('2026-01-04')
+    expect(inbox.items[0].report_payload?.structured?.version).toBe(2)
 
     const insight = await request<OverviewInsight>('/overview/insight')
     expect(insight.portfolio_id).toBe(1)
-    expect(insight.content_markdown).toContain('今日概览')
+    expect(insight.content_markdown).toContain('核心调仓建议')
+    expect(insight.payload?.structured?.version).toBe(2)
   })
 
   it('persists subscription settings and marks messages read', async () => {
@@ -320,5 +379,122 @@ describe('mobile local portfolio API', () => {
         }),
       })
     ).rejects.toThrow('trade_date_too_old')
+  })
+
+  it('injects live quote/trend context in chat, persists active_portfolio, and self-heals malformed report JSON', async () => {
+    const portfolios = await request<{ items: PortfolioSummary[] }>('/portfolios')
+    const activePortfolio = portfolios.items[0]
+    let capturedPrompt = ''
+    aiStreamHandler = (id, messagesJson) => {
+      capturedPrompt = messagesJson
+      window.setTimeout(() => {
+        window.__crazygameNativeAiEvent?.(
+          id,
+          JSON.stringify({ type: 'delta', content: '已结合实时持仓与健康度完成诊断。' })
+        )
+        window.__crazygameNativeAiEvent?.(
+          id,
+          JSON.stringify({ type: 'done', content: '' })
+        )
+      }, 0)
+    }
+
+    let createdSessionId = ''
+    await mobileChatStream(
+      {
+        message: '帮我看看当前组合风险',
+        portfolio_id: activePortfolio.id,
+      },
+      (event) => {
+        if (event.session_id) createdSessionId = event.session_id
+      }
+    )
+
+    const portfolioCtxMsg = (
+      JSON.parse(capturedPrompt) as Array<{ role: string; content: string }>
+    )[1]?.content
+    expect(portfolioCtxMsg).toContain('"health"')
+    expect(portfolioCtxMsg).toContain('600519')
+    const session = mobileSession(createdSessionId)
+    expect(session.active_portfolio?.id).toBe(activePortfolio.id)
+    expect(session.messages).toHaveLength(2)
+
+    // Single-instrument chat injects live quote, 60d trend, and user's portfolio holding
+    capturedPrompt = ''
+    await mobileChatStream(
+      {
+        message: '茅台现在位置高吗？',
+        instrument_id: 1,
+      },
+      () => undefined
+    )
+    const instrumentCtxMsg = (
+      JSON.parse(capturedPrompt) as Array<{ role: string; content: string }>
+    )[1]?.content
+    expect(instrumentCtxMsg).toContain('"current_price":110')
+    expect(instrumentCtxMsg).toContain('"trend_60d"')
+    expect(instrumentCtxMsg).toContain('"user_positions_across_portfolios"')
+
+    // P1: self-healing JSON repair when first LLM call returns malformed JSON
+    await request('/settings', {
+      method: 'PUT',
+      body: JSON.stringify({
+        language: 'zh-CN',
+        ai: {
+          base_url: 'https://api.example.com/v1',
+          api_key: 'sk-test-key',
+          model: 'test-model',
+          vision_model: '',
+        },
+        news: { enabled: false, provider: 'eastmoney', api_key: '' },
+      }),
+    })
+    let reportAiCalls = 0
+    aiStreamHandler = (id) => {
+      reportAiCalls += 1
+      const reply =
+        reportAiCalls === 1
+          ? '{"headline": "truncated broken json'
+          : JSON.stringify({
+              action_level: 'watch',
+              headline: '自愈修复后的晚报结论',
+              action_items: [
+                {
+                  action: 'watch',
+                  priority: 'medium',
+                  target: '贵州茅台',
+                  symbol: '600519',
+                  summary: '观察量能变化',
+                  detail: '短线涨幅较大，注意回踩支撑。',
+                },
+              ],
+              today_trades_review: '',
+              intel_highlights: [],
+              structure_summary: '单只标的偏集中。',
+              new_positions: [],
+            })
+      window.setTimeout(() => {
+        window.__crazygameNativeAiEvent?.(
+          id,
+          JSON.stringify({ type: 'delta', content: reply })
+        )
+        window.__crazygameNativeAiEvent?.(
+          id,
+          JSON.stringify({ type: 'done', content: '' })
+        )
+      }, 0)
+    }
+
+    const healed = await request<PortfolioReport>(
+      `/portfolios/${activePortfolio.id}/report/run`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ trade_date: '2026-01-05' }),
+      }
+    )
+    expect(reportAiCalls).toBe(2)
+    expect(healed.error).toBe('')
+    expect(healed.payload.structured?.headline).toBe('自愈修复后的晚报结论')
+    aiStreamHandler = null
   })
 })

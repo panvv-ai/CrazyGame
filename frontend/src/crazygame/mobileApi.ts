@@ -44,10 +44,38 @@ import {
 } from './mobilePortfolio'
 import i18n from './i18n'
 import {
+  analyzePortfolioReport,
+  buildFeishuReportCard,
+  buildStructuredReport,
+  clampNewPositionWeights,
+  parseReportNarrative,
+  renderPortfolioReport,
+  reportNarrativeMessages,
+  reportNarrativeRepairMessages,
+  type FeishuInteractiveCard,
+  type NewPositionSuggestion,
+  type PreviousReportSnapshot,
+  type ReportAnalysis,
+  type ReportNarrative,
+} from './portfolioReport'
+import {
+  fetchPortfolioIntel,
+  testMobileNewsProvider,
+  type PortfolioIntelBundle,
+} from './mobileIntel'
+import {
+  CHAT_TOOLS,
+  computeTrendSummary,
+  runMobileChatAgent,
+  trimChatHistory,
+} from './mobileAiAgent'
+import {
+  NativeAiError,
   cancelNativeRequest,
   nativeAiStream,
   nativeBridge,
   nativeHttpRequest,
+  type NativeAiOptions,
 } from './native'
 
 const LOCAL_NOTIFICATION_CHANNEL_ID = 1
@@ -120,6 +148,7 @@ interface StoredSession {
   id: string
   title: string
   active_instrument_id: number | null
+  active_portfolio_id?: number | null
   created_at: string
   updated_at: string
   messages: AIChatMessage[]
@@ -180,6 +209,7 @@ interface StoredInboxMessage {
   ref_id: number | null
   read_at: string | null
   created_at: string
+  report_payload?: PortfolioReport['payload']
 }
 
 interface MobileState {
@@ -949,11 +979,15 @@ function reportInboxTitle(portfolio: StoredPortfolio, tradeDate: string) {
   })
 }
 
-function reportInboxSummary(payload: PortfolioReport['payload']) {
+function reportInboxSummary(
+  payload: PortfolioReport['payload'],
+  analysis: ReportAnalysis
+) {
   return i18n.t('mobile.report.inboxSummary', {
     pnl: signed(payload.day_pnl),
     pct: signed(payload.day_pnl_pct),
     streak: payload.streak,
+    score: analysis.health_score,
   })
 }
 
@@ -962,73 +996,135 @@ function signed(value: number | null | undefined, digits = 2) {
   return `${value > 0 ? '+' : ''}${value.toFixed(digits)}`
 }
 
-function reportDataMarkdown(
-  portfolio: StoredPortfolio,
-  payload: PortfolioReport['payload'],
-  language: string
-) {
-  const head = i18n.t('mobile.report.head', { name: portfolio.name, lng: language })
-  const lines = [
-    head,
-    '',
-    i18n.t('mobile.report.marketLine', {
-      value: payload.market_value.toFixed(2),
-      pnl: signed(payload.day_pnl),
-      pct: signed(payload.day_pnl_pct),
-      lng: language,
-    }),
-    i18n.t('mobile.report.totalLine', {
-      pct: signed(payload.total_pnl_pct),
-      position: Math.round((payload.position_ratio ?? 0) * 1000) / 10,
-      lng: language,
-    }),
-    i18n.t('mobile.report.streakLine', {
-      streak: payload.streak,
-      ranking: payload.ranking_position ?? '--',
-      total: payload.ranking_total,
-      lng: language,
-    }),
-    '',
-    i18n.t('mobile.report.positions', { lng: language }),
-    '',
-  ]
-  for (const member of payload.members) {
-    lines.push(
-      i18n.t('mobile.report.memberLine', {
-        name: member.name,
-        symbol: member.symbol,
-        weight: Math.round((member.weight ?? 0) * 1000) / 10,
-        lng: language,
-      })
-    )
+async function validateReportPositions(
+  suggestions: NewPositionSuggestion[],
+  scope: PortfolioScope
+): Promise<NewPositionSuggestion[]> {
+  const market = scope === 'fund_open_end' ? 'FUND' : scope.toUpperCase()
+  const assetType = scope === 'fund_open_end' ? 'open_end_fund' : ''
+  const normalized = (value: string) => value.replace(/\s+/g, '').toLowerCase()
+  const cache = new Map<string, Instrument | null>()
+  const lookup = async (symbol: string, name: string) => {
+    const code = symbol.replace(/^[A-Z]+:/i, '').trim()
+    const key = `${code}|${name}`
+    if (cache.has(key)) return cache.get(key) ?? null
+    let match: Instrument | null = null
+    try {
+      const byCode = code ? await searchInstruments(code, market, assetType) : []
+      match =
+        byCode.find(
+          (item) => item.symbol.toUpperCase() === code.toUpperCase()
+        ) ?? null
+      if (!match && name) {
+        const byName = await searchInstruments(name, market, assetType)
+        match =
+          byName.find(
+            (item) =>
+              normalized(item.name) === normalized(name) ||
+              normalized(item.name).includes(normalized(name)) ||
+              normalized(name).includes(normalized(item.name))
+          ) ?? null
+      }
+    } catch {
+      match = null
+    }
+    cache.set(key, match)
+    return match
   }
-  lines.push('', i18n.t('mobile.report.notice', { lng: language }))
-  return lines.join('\n')
+  const output: NewPositionSuggestion[] = []
+  for (const suggestion of suggestions.slice(0, 3)) {
+    const instruments: Array<{ name: string; symbol: string }> = []
+    for (const item of suggestion.instruments.slice(0, 2)) {
+      const match = await lookup(item.symbol, item.name)
+      if (match) instruments.push({ name: match.name, symbol: match.symbol })
+    }
+    output.push({ ...suggestion, instruments })
+  }
+  return output
 }
 
-function reportMessages(
+async function streamStructuredJson(
+  messages: Array<Record<string, unknown>>,
+  aiSettings: AppSettings['ai']
+): Promise<string> {
+  const invoke = async (options?: NativeAiOptions) => {
+    let streamed = ''
+    await nativeAiStream(
+      messages,
+      (event) => {
+        if (event.type === 'delta' && event.content) streamed += event.content
+      },
+      undefined,
+      aiSettings,
+      false,
+      options
+    )
+    return streamed
+  }
+  try {
+    return await invoke({
+      response_format: { type: 'json_object' },
+      temperature: 0.4,
+    })
+  } catch (error) {
+    if (
+      error instanceof NativeAiError &&
+      (error.status === 400 || error.status === 422 || error.code === 'ai_bad_request')
+    ) {
+      return invoke({ temperature: 0.4 })
+    }
+    throw error
+  }
+}
+
+async function reportNarrative(
   portfolio: StoredPortfolio,
   payload: PortfolioReport['payload'],
-  language: string
-) {
-  const instruction =
+  analysis: ReportAnalysis,
+  language: string,
+  intel?: PortfolioIntelBundle
+): Promise<ReportNarrative> {
+  const state = readState()
+  const languageInstruction =
     language === 'en-US'
-      ? 'Write the report in English.'
+      ? 'Write every user-facing string in crisp institutional evening-memo English.'
       : i18n.t('mobile.report.languageInstruction')
-  return [
-    {
-      role: 'system',
-      content:
-        'You are a long-term portfolio reviewer. Do not predict prices. Produce concise Markdown covering performance, position sizing, concentration and two or three concrete observations. End with a one-line disclaimer that this is not investment advice.',
-    },
-    {
-      role: 'user',
-      content:
-        instruction +
-        '\n\n' +
-        JSON.stringify({ name: portfolio.name, ...payload }, null, 2),
-    },
-  ]
+  const streamed = await streamStructuredJson(
+    reportNarrativeMessages(
+      portfolio.name,
+      payload,
+      languageInstruction,
+      analysis,
+      intel
+    ),
+    state.settings.ai
+  )
+  let parsed = parseReportNarrative(streamed)
+  if (!parsed && streamed.trim()) {
+    try {
+      const repaired = await streamStructuredJson(
+        reportNarrativeRepairMessages(streamed, languageInstruction),
+        state.settings.ai
+      )
+      parsed = parseReportNarrative(repaired)
+    } catch {
+      parsed = null
+    }
+  }
+  if (!parsed) throw new Error('report_narrative_invalid')
+  const validated = await validateReportPositions(
+    parsed.new_positions,
+    portfolio.scope
+  )
+  const positions = clampNewPositionWeights(
+    validated,
+    analysis.deployable_pct,
+    analysis.new_position_cap_pct
+  ).filter((item) => item.weight_pct > 0)
+  return {
+    ...parsed,
+    new_positions: positions,
+  }
 }
 
 function addInboxMessage(
@@ -1062,7 +1158,8 @@ async function pushPortfolioReport(
   title: string,
   summary: string,
   content: string,
-  messageId: number
+  messageId: number,
+  feishuCard?: FeishuInteractiveCard
 ) {
   if (!portfolio.report_push_enabled) return
   if (!portfolio.report_push_channel_ids.length) return
@@ -1086,9 +1183,11 @@ async function pushPortfolioReport(
       continue
     }
     try {
-      const result = JSON.parse(
-        bridge.sendNotification(JSON.stringify(channel), title, content)
-      ) as { ok?: boolean }
+      const raw =
+        channel.type === 'feishu' && feishuCard && bridge.sendFeishuCard
+          ? bridge.sendFeishuCard(JSON.stringify(channel), JSON.stringify(feishuCard))
+          : bridge.sendNotification(JSON.stringify(channel), title, content)
+      const result = JSON.parse(raw) as { ok?: boolean }
       if (result.ok) delivered = true
     } catch {
       // A single channel failure does not block the others.
@@ -1290,38 +1389,138 @@ async function generatePortfolioReportInternal(
     ranked.findIndex((item) => item.id === portfolio.id) >= 0
       ? ranked.findIndex((item) => item.id === portfolio.id) + 1
       : null
+  const rows = portfolioRows(state, portfolio.id)
+  const histories = await portfolioPrices(
+    state,
+    portfolioInstruments(state, rows),
+    60,
+    cache
+  )
+  const previousRow = [...state.portfolio_reports]
+    .filter(
+      (row) =>
+        row.portfolio_id === portfolio.id &&
+        row.status === 'success' &&
+        row.trade_date < tradeDate
+    )
+    .sort((a, b) => b.trade_date.localeCompare(a.trade_date) || b.id - a.id)[0]
+  const previousReport: PreviousReportSnapshot | null = previousRow?.payload?.analysis
+    ? {
+        trade_date: previousRow.trade_date,
+        health_score: previousRow.payload.analysis.health_score,
+        position_pct: previousRow.payload.analysis.position_pct,
+        holding_symbols: previousRow.payload.analysis.holdings.map((item) => item.symbol),
+        prev_headline: previousRow.payload.structured?.headline,
+        prev_new_industries: previousRow.payload.structured?.new_positions
+          ?.map((item) => item.industry)
+          .filter(Boolean),
+      }
+    : null
+
+  const analysis = analyzePortfolioReport({
+    currency: portfolio.currency,
+    scope: portfolio.scope,
+    trade_date: tradeDate,
+    market_value: detail.market_value,
+    total_value: detail.total_value,
+    cash: detail.cash,
+    day_pnl: detail.day_change,
+    day_pnl_pct: detail.day_change_pct,
+    total_pnl_pct: detail.total_pnl_pct,
+    holdings: detail.positions.map((item) => ({
+      instrument_id: item.instrument_id,
+      name: item.name,
+      symbol: item.symbol,
+      market: item.market,
+      asset_type: item.asset_type,
+      quantity: item.quantity,
+      average_cost: item.average_cost,
+      current_price: item.current_price,
+      market_value: item.market_value,
+      weight: item.weight,
+      change_pct: item.quote?.change_pct ?? null,
+      history: [...(histories.get(item.instrument_id)?.entries() ?? [])].map(
+        ([date, value]) => ({ date, value })
+      ),
+    })),
+    trades: detail.trades.filter((trade) => trade.trade_date === tradeDate),
+    previous_report: previousReport,
+  })
   const payload = buildReportPayload(
     detail,
     detail.streak,
     rankingPosition,
-    ranked.length
+    ranked.length,
+    analysis
   )
-  let content = reportDataMarkdown(portfolio, payload, language)
+  const translate = (key: string, params?: Record<string, string | number>) =>
+    String(i18n.t(key, { ...params, lng: language }))
+
+  let intel: PortfolioIntelBundle | undefined
+  if (state.settings.news.enabled && analysis.holdings.length > 0) {
+    try {
+      intel = await fetchPortfolioIntel({
+        holdings: analysis.holdings.map((item) => ({
+          instrument_id: item.instrument_id,
+          symbol: item.symbol,
+          name: item.name,
+          market: item.market,
+          asset_type: item.asset_type,
+          total_weight_pct: item.total_weight_pct,
+        })),
+        newsSettings: state.settings.news,
+      })
+    } catch {
+      intel = undefined
+    }
+  }
+
+  let narrative: ReportNarrative | null = null
   let modelLabel = ''
   let errorText = ''
   if (state.settings.ai.api_key.trim()) {
     try {
-      let streamed = ''
-      await nativeAiStream(
-        reportMessages(portfolio, payload, language),
-        (event) => {
-          if (event.type === 'delta') streamed += event.content ?? ''
-          if (event.type === 'error') throw new Error(event.code || 'ai_provider_error')
-        },
-        undefined,
-        state.settings.ai
+      narrative = await reportNarrative(
+        portfolio,
+        payload,
+        analysis,
+        language,
+        intel
       )
-      if (streamed.trim()) {
-        content =
-          streamed.trimEnd() +
-          '\n\n' +
-          i18n.t('mobile.report.notice', { lng: language })
-        modelLabel = state.settings.ai.model
-      }
+      modelLabel = state.settings.ai.model
     } catch (error) {
       errorText = error instanceof Error ? error.message : 'ai_report_failed'
     }
   }
+
+  const structured = buildStructuredReport({
+    name: portfolio.name,
+    currency: portfolio.currency,
+    payload,
+    analysis,
+    t: translate,
+    narrative,
+    intel,
+  })
+  payload.structured = structured
+
+  const content = renderPortfolioReport({
+    name: portfolio.name,
+    currency: portfolio.currency,
+    payload,
+    analysis,
+    structured,
+    t: translate,
+  })
+  const feishuCard = buildFeishuReportCard({
+    name: portfolio.name,
+    tradeDate,
+    currency: portfolio.currency,
+    payload,
+    analysis,
+    structured,
+    t: translate,
+  })
 
   if (!persist) {
     return {
@@ -1365,7 +1564,7 @@ async function generatePortfolioReportInternal(
 
   if (!hasReportMessage(state, portfolio.id, tradeDate)) {
     const title = reportInboxTitle(portfolio, tradeDate)
-    const summary = reportInboxSummary(payload)
+    const summary = reportInboxSummary(payload, analysis)
     const message = addInboxMessage(state, {
       kind: 'report',
       title,
@@ -1373,6 +1572,7 @@ async function generatePortfolioReportInternal(
       body: content,
       ref_kind: 'portfolio',
       ref_id: portfolio.id,
+      report_payload: payload,
     })
     row.notified_at = new Date().toISOString()
     await pushPortfolioReport(
@@ -1382,7 +1582,8 @@ async function generatePortfolioReportInternal(
       title,
       summary,
       content,
-      message.id
+      message.id,
+      feishuCard
     )
     if (portfolio.report_push_frequency_days === 0) {
       portfolio.report_subscribed = false
@@ -1438,8 +1639,9 @@ export async function mobileCatchUpPortfolioReports() {
 
 export async function mobilePortfolioReport(
   portfolioId: number,
-  tradeDate?: string
-): Promise<PortfolioReport> {
+  tradeDate?: string,
+  sessionId?: string
+): Promise<PortfolioReport & { session_id?: string }> {
   const state = readState()
   const portfolio = state.portfolios.find((item) => item.id === portfolioId)
   if (!portfolio) throw new Error('portfolio_not_found')
@@ -1458,21 +1660,51 @@ export async function mobilePortfolioReport(
       persist: false,
     }
   )
+  const diagnosisTitle = i18n.t('mobile.diagnosis.inboxTitle', {
+    name: portfolio.name,
+    date,
+  })
   addInboxMessage(state, {
     kind: 'diagnosis',
-    title: i18n.t('mobile.diagnosis.inboxTitle', {
-      name: portfolio.name,
-      date,
-    }),
+    title: diagnosisTitle,
     summary: i18n.t('mobile.diagnosis.inboxSummary', {
       model: report.model_label || 'CrazyGame',
     }),
     body: report.content_markdown,
     ref_kind: 'portfolio',
     ref_id: portfolioId,
+    report_payload: report.payload,
   })
+
+  const now = new Date().toISOString()
+  let session = sessionId
+    ? state.sessions.find((item) => item.id === sessionId)
+    : undefined
+  if (!session) {
+    session = {
+      id: crypto.randomUUID(),
+      title: diagnosisTitle.slice(0, 48),
+      active_instrument_id: null,
+      active_portfolio_id: portfolio.id,
+      created_at: now,
+      updated_at: now,
+      messages: [],
+    }
+    state.sessions.unshift(session)
+  } else {
+    session.active_portfolio_id = portfolio.id
+    session.active_instrument_id = null
+  }
+  session.messages.push({
+    id: `local-${Date.now()}-diagnosis`,
+    role: 'assistant',
+    content: report.content_markdown,
+    report_payload: report.payload,
+    created_at: now,
+  })
+  session.updated_at = now
   saveState(state)
-  return report
+  return { ...report, session_id: session.id }
 }
 
 
@@ -1615,6 +1847,9 @@ function sessionView(state: MobileState, session: StoredSession): AIChatSession 
   const instrument = session.active_instrument_id
     ? findInstrument(state, session.active_instrument_id)
     : null
+  const portfolio = session.active_portfolio_id
+    ? state.portfolios.find((item) => item.id === session.active_portfolio_id) ?? null
+    : null
   return {
     id: session.id,
     title: session.title,
@@ -1622,6 +1857,9 @@ function sessionView(state: MobileState, session: StoredSession): AIChatSession 
     updated_at: session.updated_at,
     active_instrument: instrument
       ? { ...instrumentPublic(instrument), id: instrument.id }
+      : null,
+    active_portfolio: portfolio
+      ? { id: portfolio.id, name: portfolio.name, scope: portfolio.scope }
       : null,
   }
 }
@@ -1632,6 +1870,7 @@ function sessionDetail(state: MobileState, session: StoredSession): AIChatSessio
     id: session.id,
     title: session.title,
     active_instrument: view.active_instrument,
+    active_portfolio: view.active_portfolio ?? null,
     messages: session.messages,
   }
 }
@@ -2013,6 +2252,7 @@ export async function mobileApiRequest<T>(
       generated_at: row.generated_at,
       content_markdown: row.content_markdown,
       model_label: row.model_label,
+      payload: row.payload,
     } satisfies OverviewInsight as T
   }
 
@@ -2633,6 +2873,19 @@ export async function mobileApiRequest<T>(
     return maskedSettings(state.settings) as T
   }
 
+  if (url.pathname === '/settings/news/test' && method === 'POST') {
+    const incoming = body as unknown as AppSettings['news']
+    const apiKey =
+      incoming.api_key === '••••••••'
+        ? state.settings.news.api_key
+        : String(incoming.api_key ?? '')
+    return (await testMobileNewsProvider({
+      enabled: incoming.enabled ?? true,
+      provider: incoming.provider || 'eastmoney',
+      api_key: apiKey,
+    })) as T
+  }
+
   if (url.pathname === '/settings/ai/test') {
     const config = { ...(body as Record<string, unknown>) }
     if (config.api_key === '••••••••') config.api_key = state.settings.ai.api_key
@@ -2746,6 +2999,316 @@ export async function mobileApiRequest<T>(
   throw new Error(`native_endpoint_not_supported:${method}:${url.pathname}`)
 }
 
+async function buildInstrumentChatContext(
+  state: MobileState,
+  instrument: StoredInstrument
+) {
+  const cache = newMarketCache()
+  const [quoteMap, historyPoints, intelBundle] = await Promise.all([
+    cacheQuotes(state, [instrument], cache).catch(() => new Map<number, Quote>()),
+    cacheHistory(state, instrument, 60, cache).catch(() => []),
+    state.settings.news.enabled
+      ? fetchPortfolioIntel({
+          holdings: [
+            {
+              instrument_id: instrument.id,
+              symbol: instrument.symbol,
+              name: instrument.name,
+              market: instrument.market,
+              asset_type: instrument.asset_type,
+              total_weight_pct: 100,
+            },
+          ],
+          newsSettings: state.settings.news,
+        }).catch(() => null)
+      : Promise.resolve(null),
+  ])
+  const quote = quoteMap.get(instrument.id) ?? null
+  const trend = computeTrendSummary(historyPoints)
+  const portfolioHoldings: Array<{
+    portfolio_id: number
+    portfolio_name: string
+    quantity: number
+    average_cost: number
+    market_value: number | null
+    unrealized_pnl: number | null
+  }> = []
+  for (const portfolio of state.portfolios) {
+    const trades = portfolioRows(state, portfolio.id).map(tradeLike)
+    if (!trades.length) continue
+    try {
+      const pos = positionsFromTrades(trades).get(instrument.id)
+      if (!pos || pos.quantity <= 0) continue
+      const avgCost = pos.cost_basis / pos.quantity
+      const mv =
+        quote?.current_price != null ? round(pos.quantity * quote.current_price, 2) : null
+      portfolioHoldings.push({
+        portfolio_id: portfolio.id,
+        portfolio_name: portfolio.name,
+        quantity: round(pos.quantity, 4),
+        average_cost: round(avgCost, 4),
+        market_value: mv,
+        unrealized_pnl: mv != null ? round(mv - pos.cost_basis, 2) : null,
+      })
+    } catch {
+      // Ignore invalid ledgers.
+    }
+  }
+  return {
+    instrument: {
+      id: instrument.id,
+      symbol: instrument.symbol,
+      name: instrument.name,
+      market: instrument.market,
+      asset_type: instrument.asset_type,
+      currency: instrument.currency,
+    },
+    quote: quote
+      ? {
+          current_price: quote.current_price,
+          change_pct: quote.change_pct,
+          previous_close: quote.previous_close,
+          as_of: quote.as_of,
+          source: quote.source,
+          freshness: quote.freshness,
+        }
+      : null,
+    trend_60d: trend,
+    user_positions_across_portfolios: portfolioHoldings,
+    recent_intel: (intelBundle?.items ?? []).slice(0, 4).map((item) => ({
+      title: item.title,
+      summary: item.summary,
+      source: item.source,
+      kind: item.kind,
+      published_at: item.published_at,
+    })),
+  }
+}
+
+async function buildPortfolioChatContext(
+  state: MobileState,
+  portfolio: StoredPortfolio
+) {
+  const cache = newMarketCache()
+  const detail = await portfolioDetailData(state, portfolio, cache)
+  const rows = portfolioRows(state, portfolio.id)
+  const histories = await portfolioPrices(
+    state,
+    portfolioInstruments(state, rows),
+    60,
+    cache
+  ).catch(() => new Map<number, Map<string, number>>())
+  const todayDate = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+  }).format(new Date())
+  const analysis = analyzePortfolioReport({
+    currency: portfolio.currency,
+    scope: portfolio.scope,
+    trade_date: todayDate,
+    market_value: detail.market_value,
+    total_value: detail.total_value,
+    cash: detail.cash,
+    day_pnl: detail.day_change,
+    day_pnl_pct: detail.day_change_pct,
+    total_pnl_pct: detail.total_pnl_pct,
+    holdings: detail.positions.map((item) => ({
+      instrument_id: item.instrument_id,
+      name: item.name,
+      symbol: item.symbol,
+      market: item.market,
+      asset_type: item.asset_type,
+      quantity: item.quantity,
+      average_cost: item.average_cost,
+      current_price: item.current_price,
+      market_value: item.market_value,
+      weight: item.weight,
+      change_pct: item.quote?.change_pct ?? null,
+      history: [...(histories.get(item.instrument_id)?.entries() ?? [])].map(
+        ([date, value]) => ({ date, value })
+      ),
+    })),
+    trades: detail.trades.filter((trade) => trade.trade_date === todayDate),
+  })
+  const latestReport = [...state.portfolio_reports]
+    .filter((row) => row.portfolio_id === portfolio.id && row.status === 'success')
+    .sort((a, b) => b.trade_date.localeCompare(a.trade_date) || b.id - a.id)[0]
+  const intelBundle =
+    state.settings.news.enabled && analysis.holdings.length > 0
+      ? await fetchPortfolioIntel({
+          holdings: analysis.holdings.map((item) => ({
+            instrument_id: item.instrument_id,
+            symbol: item.symbol,
+            name: item.name,
+            market: item.market,
+            asset_type: item.asset_type,
+            total_weight_pct: item.total_weight_pct,
+          })),
+          newsSettings: state.settings.news,
+        }).catch(() => null)
+      : null
+
+  return {
+    portfolio: {
+      id: detail.id,
+      name: detail.name,
+      scope: detail.scope,
+      currency: detail.currency,
+      market_value: detail.market_value,
+      total_value: detail.total_value,
+      cash: detail.cash,
+      position_pct: Number(analysis.position_pct.toFixed(1)),
+      day_change: detail.day_change,
+      day_change_pct: detail.day_change_pct,
+      total_pnl: detail.total_pnl,
+      total_pnl_pct: detail.total_pnl_pct,
+    },
+    health: {
+      score: analysis.health_score,
+      grade: analysis.health_grade,
+      factors: analysis.factors,
+      correlations: analysis.correlations.slice(0, 3),
+      portfolio_volatility_pct: analysis.portfolio_volatility_pct,
+    },
+    positions: detail.positions.map((pos) => ({
+      symbol: pos.symbol,
+      name: pos.name,
+      quantity: pos.quantity,
+      average_cost: pos.average_cost,
+      current_price: pos.current_price,
+      market_value: pos.market_value,
+      unrealized_pnl: pos.unrealized_pnl,
+      weight_pct: pos.weight != null ? Number((pos.weight * 100).toFixed(1)) : null,
+      day_change_pct: pos.quote?.change_pct ?? null,
+    })),
+    trades_recent: detail.trades.slice(0, 8),
+    latest_report: latestReport
+      ? {
+          trade_date: latestReport.trade_date,
+          headline: latestReport.payload?.structured?.headline ?? '',
+          action_level: latestReport.payload?.structured?.action_level ?? '',
+          action_items: latestReport.payload?.structured?.action_items ?? [],
+        }
+      : null,
+    recent_intel: (intelBundle?.items ?? []).slice(0, 5).map((item) => ({
+      holding: item.holding_name || item.holding_symbol || '',
+      title: item.title,
+      summary: item.summary,
+      source: item.source,
+      kind: item.kind,
+      published_at: item.published_at,
+    })),
+  }
+}
+
+async function resolveInstrumentBySymbol(
+  state: MobileState,
+  symbolRaw: string,
+  marketHint?: string
+): Promise<StoredInstrument | null> {
+  const code = symbolRaw.trim().toUpperCase()
+  if (!code) return null
+  const existing = state.instruments.find(
+    (item) =>
+      item.symbol.toUpperCase() === code &&
+      (!marketHint || item.market === marketHint)
+  )
+  if (existing) return existing
+  try {
+    const matches = await searchInstruments(code, marketHint ?? '')
+    const match =
+      matches.find((item) => item.symbol.toUpperCase() === code) ?? matches[0]
+    if (!match) return null
+    return normalizeInstrument(state, match)
+  } catch {
+    return null
+  }
+}
+
+async function executeMobileChatTool(
+  state: MobileState,
+  activePortfolioId: number | null,
+  name: string,
+  args: Record<string, unknown>
+): Promise<unknown> {
+  if (name === 'get_quote_and_trend') {
+    const symbol = String(args.symbol ?? '').trim()
+    const market = typeof args.market === 'string' ? args.market : undefined
+    const instrument = await resolveInstrumentBySymbol(state, symbol, market)
+    if (!instrument) return { error: 'instrument_not_found', symbol }
+    const cache = newMarketCache()
+    const [quoteMap, history] = await Promise.all([
+      cacheQuotes(state, [instrument], cache).catch(() => new Map<number, Quote>()),
+      cacheHistory(state, instrument, 60, cache).catch(() => []),
+    ])
+    const quote = quoteMap.get(instrument.id) ?? null
+    return {
+      instrument: instrumentPublic(instrument),
+      quote,
+      trend_60d: computeTrendSummary(history),
+    }
+  }
+
+  if (name === 'get_holding_intel') {
+    const symbol = String(args.symbol ?? '').trim()
+    const existing = await resolveInstrumentBySymbol(state, symbol)
+    const targetName =
+      typeof args.name === 'string' && args.name.trim()
+        ? args.name.trim()
+        : existing?.name || symbol
+    const assetType =
+      typeof args.asset_type === 'string'
+        ? args.asset_type
+        : existing?.asset_type || 'stock'
+    const intel = await fetchPortfolioIntel({
+      holdings: [
+        {
+          instrument_id: existing?.id ?? 0,
+          symbol: existing?.symbol || symbol,
+          name: targetName,
+          market: existing?.market || 'CN',
+          asset_type: assetType,
+          total_weight_pct: 100,
+        },
+      ],
+      newsSettings: {
+        ...state.settings.news,
+        enabled: true,
+      },
+    })
+    return {
+      provider: intel.provider,
+      items: intel.items.slice(0, 5),
+      limitations: intel.limitations,
+    }
+  }
+
+  if (name === 'get_portfolio_diagnosis') {
+    const targetId =
+      args.portfolio_id != null ? Number(args.portfolio_id) : activePortfolioId
+    const portfolio = targetId
+      ? state.portfolios.find((item) => item.id === targetId)
+      : state.portfolios[0]
+    if (!portfolio) return { error: 'portfolio_not_found' }
+    return buildPortfolioChatContext(state, portfolio)
+  }
+
+  if (name === 'search_instrument') {
+    const query = String(args.query ?? '').trim()
+    if (!query) return { items: [] }
+    const found = await searchInstruments(query)
+    const top = found.slice(0, 5).map((item) => normalizeInstrument(state, item))
+    const quotes = await quotesFor(state, top).catch(() => ({} as Record<string, Quote>))
+    return {
+      items: top.map((item) => ({
+        ...instrumentPublic(item),
+        quote: quotes[instrumentKey(item)] ?? null,
+      })),
+    }
+  }
+
+  return { error: `unknown_tool:${name}` }
+}
+
 export async function mobileChatStream(
   body: {
     message: string
@@ -2757,10 +3320,6 @@ export async function mobileChatStream(
   signal?: AbortSignal
 ) {
   const state = readState()
-  const portfolio = body.portfolio_id
-    ? state.portfolios.find((item) => item.id === Number(body.portfolio_id))
-    : undefined
-  if (body.portfolio_id && !portfolio) throw new Error('portfolio_not_found')
   const now = new Date().toISOString()
   let session = body.session_id
     ? state.sessions.find((item) => item.id === body.session_id)
@@ -2770,12 +3329,24 @@ export async function mobileChatStream(
       id: crypto.randomUUID(),
       title: body.message.slice(0, 48),
       active_instrument_id: null,
+      active_portfolio_id: null,
       created_at: now,
       updated_at: now,
       messages: [],
     }
     state.sessions.unshift(session)
   }
+
+  let portfolio: StoredPortfolio | undefined
+  if (body.portfolio_id) {
+    portfolio = state.portfolios.find((item) => item.id === Number(body.portfolio_id))
+    if (!portfolio) throw new Error('portfolio_not_found')
+  } else if (!body.instrument_id && session.active_portfolio_id) {
+    portfolio = state.portfolios.find(
+      (item) => item.id === session!.active_portfolio_id
+    )
+  }
+
   const instrument = portfolio
     ? undefined
     : body.instrument_id
@@ -2783,10 +3354,10 @@ export async function mobileChatStream(
       : session.active_instrument_id
         ? findInstrument(state, session.active_instrument_id)
         : undefined
+
+  session.active_portfolio_id = portfolio ? portfolio.id : null
   session.active_instrument_id = instrument ? instrument.id : null
-  const portfolioContext = portfolio
-    ? await portfolioDetailData(state, portfolio, newMarketCache())
-    : null
+
   const userMessage: AIChatMessage = {
     id: `local-${Date.now()}`,
     role: 'user',
@@ -2796,6 +3367,7 @@ export async function mobileChatStream(
   session.messages.push(userMessage)
   session.updated_at = now
   saveState(state)
+
   onEvent({
     type: 'accepted',
     request_id: crypto.randomUUID(),
@@ -2805,77 +3377,102 @@ export async function mobileChatStream(
       : null,
   })
   onEvent({ type: 'stage', stage: 'context' })
-  let content = ''
-  await nativeAiStream(
-    [
-      {
-        role: 'system',
-        content:
-          'You are a long-term market observation assistant. Be concise, evidence-aware, and never promise returns.',
-      },
-      ...(instrument
-        ? [
-            {
-              role: 'system',
-              content: `Current instrument: ${instrument.name} (${instrument.symbol}, ${instrument.market}).`,
-            },
-          ]
-        : []),
-      ...(portfolioContext
-        ? [
-            {
-              role: 'system',
-              content: `Current portfolio context: ${JSON.stringify({
-                id: portfolioContext.id,
-                name: portfolioContext.name,
-                scope: portfolioContext.scope,
-                currency: portfolioContext.currency,
-                market_value: portfolioContext.market_value,
-                day_change: portfolioContext.day_change,
-                day_change_pct: portfolioContext.day_change_pct,
-                total_pnl: portfolioContext.total_pnl,
-                total_pnl_pct: portfolioContext.total_pnl_pct,
-                position_ratio: portfolioContext.position_ratio,
-                cash: portfolioContext.cash,
-                streak: portfolioContext.streak,
-                positions: portfolioContext.positions,
-                trades_recent: portfolioContext.trades.slice(0, 10),
-              })}`,
-            },
-          ]
-        : []),
-      ...session.messages
-        .filter((message) => message.content.trim().length > 0)
-        .map((message) => ({
-          role: message.role,
-          content: message.content,
-        })),
-    ],
-    (event) => {
-      if (event.type === 'delta' && event.content) {
-        content += event.content
-        onEvent({ type: 'delta', content: event.content })
-      }
-      if (event.type === 'error') {
-        onEvent({ type: 'error', code: event.code || 'ai_provider_error' })
-      }
+
+  if (signal?.aborted) {
+    onEvent({ type: 'done', content: '' })
+    return
+  }
+
+  const contextPayload = portfolio
+    ? await buildPortfolioChatContext(state, portfolio)
+    : instrument
+      ? await buildInstrumentChatContext(state, instrument)
+      : null
+
+  if (signal?.aborted) {
+    onEvent({ type: 'done', content: '' })
+    return
+  }
+
+  const languageNote =
+    state.settings.language === 'en-US'
+      ? 'Respond in crisp institutional English.'
+      : i18n.t('mobile.report.languageInstruction')
+
+  const systemMessages: Array<Record<string, unknown>> = [
+    {
+      role: 'system',
+      content: [
+        'You are a sharp, evidence-aware investment research assistant for CrazyGame.',
+        'Base every price, PnL, weight, and news claim strictly on the supplied live context or tool results; never invent numbers, never promise returns, and never predict target prices.',
+        'When discussing news tagged kind="rumor", explicitly remind the user that it is unverified market chatter.',
+        'You may call the provided local tools if the user asks about another ticker, deeper trend stats, or fresh news not present in the initial context.',
+        languageNote,
+      ].join(' '),
     },
-    signal,
-    state.settings.ai
-  )
-  if (!content.trim()) {
+  ]
+  if (contextPayload) {
+    systemMessages.push({
+      role: 'system',
+      content: `Live ${portfolio ? 'portfolio' : 'instrument'} context (as of ${new Date().toISOString()}): ${JSON.stringify(contextPayload)}`,
+    })
+  }
+
+  const historyMessages = trimChatHistory(session.messages)
+
+  let result: { content: string; toolsUsed: Array<{ name: string; ok: boolean }>; aborted: boolean }
+  try {
+    result = await runMobileChatAgent({
+      messages: [...systemMessages, ...historyMessages],
+      tools: CHAT_TOOLS,
+      executeTool: (toolName, args) =>
+        executeMobileChatTool(state, portfolio?.id ?? null, toolName, args),
+      streamCall: (msgs, onStreamEvent, options) =>
+        nativeAiStream(msgs, onStreamEvent, signal, state.settings.ai, false, options),
+      onEvent,
+      signal,
+    })
+  } catch (error) {
+    const code =
+      error instanceof Error && 'code' in error && typeof (error as { code?: unknown }).code === 'string'
+        ? String((error as { code?: unknown }).code)
+        : 'ai_provider_error'
+    const message = error instanceof Error ? error.message : ''
+    onEvent({ type: 'error', code, message })
+    return
+  }
+
+  if (result.aborted) {
+    if (result.content.trim()) {
+      session.messages.push({
+        id: `local-${Date.now()}-assistant`,
+        role: 'assistant',
+        content: result.content,
+        metadata: result.toolsUsed.length ? { tools: result.toolsUsed } : undefined,
+        created_at: new Date().toISOString(),
+      })
+      session.updated_at = new Date().toISOString()
+      saveState(state)
+    }
+    onEvent({ type: 'done', content: result.content })
+    return
+  }
+
+  if (!result.content.trim()) {
     onEvent({ type: 'error', code: 'ai_empty_answer' })
     return
   }
+
   session.messages.push({
     id: `local-${Date.now()}-assistant`,
     role: 'assistant',
-    content,
+    content: result.content,
+    metadata: result.toolsUsed.length ? { tools: result.toolsUsed } : undefined,
     created_at: new Date().toISOString(),
   })
   session.updated_at = new Date().toISOString()
   saveState(state)
-  onEvent({ type: 'done', content })
+  onEvent({ type: 'done', content: result.content })
 }
 
 export async function mobileReportStream(

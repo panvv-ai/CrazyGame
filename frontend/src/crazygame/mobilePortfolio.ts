@@ -263,7 +263,8 @@ export function buildReportPayload(
   },
   streak: number,
   rankingPosition: number | null,
-  rankingTotal: number
+  rankingTotal: number,
+  analysis?: PortfolioReport['payload']['analysis']
 ): PortfolioReport['payload'] {
   const freshness = new Set<string>()
   for (const item of detail.positions) {
@@ -290,6 +291,7 @@ export function buildReportPayload(
       weight: item.weight,
       change_pct: item.quote?.change_pct ?? null,
     })),
+    ...(analysis ? { analysis } : {}),
   }
 }
 

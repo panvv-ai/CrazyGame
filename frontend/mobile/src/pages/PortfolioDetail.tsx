@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 
 import { api } from '../../../src/crazygame/api'
-import { MarkdownReport } from '../../../src/crazygame/components/MarkdownReport'
+import { PortfolioReportView } from '../components/PortfolioReportView'
 import {
   changeClass,
   formatMoney,
@@ -46,6 +46,7 @@ export function PortfolioDetail({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [expanded, setExpanded] = useState(false)
+  const [retryingReport, setRetryingReport] = useState(false)
   const [tradeSide, setTradeSide] = useState<'all' | 'buy' | 'sell'>('all')
   const [tradeInstrument, setTradeInstrument] = useState<'all' | number>('all')
 
@@ -81,6 +82,20 @@ export function PortfolioDetail({
       active = false
     }
   }, [portfolioId, refreshKey, t])
+
+  async function retryReport() {
+    if (!detail || !report || retryingReport) return
+    setRetryingReport(true)
+    try {
+      const updated = await api.portfolioReportRun(detail.id, report.trade_date)
+      setReport(updated)
+      bump()
+    } catch (reason) {
+      notify(reason instanceof Error ? reason.message : t('common.unknownError'))
+    } finally {
+      setRetryingReport(false)
+    }
+  }
 
   async function toggleSubscription(next: boolean) {
     if (!detail) return
@@ -385,9 +400,14 @@ export function PortfolioDetail({
                     {report.payload?.fund_freshness === 'estimated' ? (
                       <span className="tag fund">{t('portfolios.fundEstimated')}</span>
                     ) : null}
-                    <div className={expanded ? '' : 'report-clamp'}>
-                      <MarkdownReport content={report.content_markdown} />
-                    </div>
+                    <PortfolioReportView
+                      content={report.content_markdown}
+                      payload={report.payload}
+                      compact={!expanded}
+                      error={report.error}
+                      retrying={retryingReport}
+                      onRetry={() => void retryReport()}
+                    />
                   </>
                 ) : (
                   <p className="section-note">{t('portfolios.noReport')}</p>

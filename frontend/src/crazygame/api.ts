@@ -176,6 +176,11 @@ export const api = {
       '/settings/ai/test',
       { method: 'POST', body: JSON.stringify(payload) }
     ),
+  testNewsProvider: (payload: AppSettings['news']) =>
+    request<{ ok: boolean; count: number; code: string }>('/settings/news/test', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   portfolios: () => request<{ items: PortfolioSummary[] }>('/portfolios'),
   portfolio: (id: number) => request<PortfolioDetail>(`/portfolios/${id}`),
@@ -256,6 +261,11 @@ export const api = {
     }),
   portfolioReportLatest: (id: number) =>
     request<PortfolioReport | null>(`/portfolios/${id}/report/latest`),
+  portfolioReportRun: (id: number, tradeDate?: string) =>
+    request<PortfolioReport>(`/portfolios/${id}/report/run`, {
+      method: 'POST',
+      body: JSON.stringify(tradeDate ? { trade_date: tradeDate } : {}),
+    }),
   portfolioReport: (id: number, tradeDate: string) =>
     request<PortfolioReport>(`/portfolios/${id}/report/${tradeDate}`),
 
