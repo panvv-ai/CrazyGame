@@ -1,5 +1,11 @@
 import { nativeHttpRequest, type NativeHttpResult } from './native'
-import type { NewsSettings } from './types'
+import type {
+  MarketPulseItem,
+  MarketPulsePayload,
+  NewsSettings,
+  PulseCategory,
+  PulseSentiment,
+} from './types'
 
 export type IntelKind = 'official' | 'media' | 'rumor'
 
@@ -732,5 +738,579 @@ export async function fetchPortfolioIntel(options: {
     items: merged,
     by_holding: byHolding,
     limitations: [...new Set(limitations)],
+  }
+}
+
+export interface PulseTarget {
+  instrument_id: number
+  symbol: string
+  name: string
+  market: string
+  asset_type: string
+}
+
+const BULLISH_MARKERS = [
+  '\u5927\u6da8',
+  '\u6da8\u505c',
+  '\u62c9\u5347',
+  '\u8d70\u5f3a',
+  '\u7a81\u7834',
+  '\u65b0\u9ad8',
+  '\u98d9\u5347',
+  '\u66b4\u6da8',
+  '\u5229\u597d',
+  '\u589e\u6301',
+  '\u56de\u8d2d',
+  '\u8d85\u9884\u671f',
+  '\u964d\u606f',
+  '\u964d\u51c6',
+  '\u523a\u6fc0',
+  '\u51c0\u6d41\u5165',
+  '\u52a0\u4ed3',
+  '\u4e0a\u8c03',
+  '\u83b7\u6279',
+  '\u4e2d\u6807',
+  '\u5927\u5355',
+  '\u666f\u6c14',
+  '\u590d\u82cf',
+  '\u56de\u6696',
+  '\u9884\u589e',
+  '\u7ffb\u500d',
+  '\u53cd\u5f39',
+  '\u653e\u91cf',
+  '\u63d0\u632f',
+  'surge',
+  'rally',
+  'beat',
+  'upgrade',
+  'rate cut',
+]
+
+const BEARISH_MARKERS = [
+  '\u5927\u8dcc',
+  '\u8dcc\u505c',
+  '\u8df3\u6c34',
+  '\u4e0b\u632b',
+  '\u66b4\u8dcc',
+  '\u8d70\u5f31',
+  '\u65b0\u4f4e',
+  '\u5229\u7a7a',
+  '\u51cf\u6301',
+  '\u4e0b\u8c03',
+  '\u4e0d\u53ca\u9884\u671f',
+  '\u52a0\u606f',
+  '\u653e\u9e70',
+  '\u9e70\u6d3e',
+  '\u653e\u7f13\u964d\u606f',
+  '\u5236\u88c1',
+  '\u5173\u7a0e',
+  '\u51c0\u6d41\u51fa',
+  '\u9884\u8b66',
+  '\u98ce\u9669',
+  '\u7acb\u6848',
+  '\u8c03\u67e5',
+  '\u8fdd\u7ea6',
+  '\u4e8f\u635f',
+  '\u4e0b\u6ed1',
+  '\u6536\u7d27',
+  '\u627f\u538b',
+  '\u907f\u9669',
+  'plunge',
+  'drop',
+  'miss',
+  'downgrade',
+  'tariff',
+  'sanction',
+  'rate hike',
+]
+
+const POLICY_MARKERS = [
+  '\u592e\u884c',
+  '\u7f8e\u8054\u50a8',
+  '\u8bc1\u76d1\u4f1a',
+  '\u56fd\u52a1\u9662',
+  '\u53d1\u6539\u59d4',
+  '\u8d22\u653f\u90e8',
+  '\u5de5\u4fe1\u90e8',
+  '\u5546\u52a1\u90e8',
+  '\u964d\u606f',
+  '\u964d\u51c6',
+  '\u5229\u7387',
+  '\u5173\u7a0e',
+  '\u653f\u7b56',
+  '\u76d1\u7ba1',
+  '\u653f\u6cbb\u5c40',
+  '\u56fd\u5e38\u4f1a',
+  '\u8bae\u606f',
+  'fomc',
+  'pboc',
+  'fed',
+]
+
+const MACRO_MARKERS = [
+  'cpi',
+  'ppi',
+  'gdp',
+  'pmi',
+  '\u975e\u519c',
+  '\u901a\u80c0',
+  '\u6c47\u7387',
+  '\u7f8e\u5143',
+  '\u9ec4\u91d1',
+  '\u539f\u6cb9',
+  '\u7f8e\u503a',
+  '\u5730\u7f18',
+  '\u4e2d\u4e1c',
+  '\u793e\u878d',
+  '\u8fdb\u51fa\u53e3',
+  '\u5916\u6c47',
+  '\u6d41\u52a8\u6027',
+  '\u8d35\u91d1\u5c5e',
+]
+
+const SECTOR_MARKERS = [
+  '\u677f\u5757',
+  '\u6982\u5ff5',
+  '\u5f02\u52a8',
+  '\u7b97\u529b',
+  '\u82af\u7247',
+  '\u534a\u5bfc\u4f53',
+  '\u4eba\u5de5\u667a\u80fd',
+  'ai',
+  '\u65b0\u80fd\u6e90',
+  '\u9502\u7535',
+  '\u533b\u836f',
+  '\u6d88\u8d39',
+  '\u767d\u9152',
+  '\u673a\u5668\u4eba',
+  '\u519b\u5de5',
+  '\u7ea2\u5229',
+  '\u6709\u8272',
+  '\u94f6\u884c',
+  '\u5238\u5546',
+  '\u5149\u4f0f',
+  '\u4f4e\u7a7a',
+  '\u56fa\u6001\u7535\u6c60',
+  '\u79d1\u6280\u80a1',
+  'etf',
+]
+
+const HIGH_IMPACT_MARKERS = [
+  '\u91cd\u78c5',
+  '\u7a81\u53d1',
+  '\u6da8\u505c',
+  '\u8dcc\u505c',
+  '\u66b4\u6da8',
+  '\u66b4\u8dcc',
+  '\u8df3\u6c34',
+  '\u65b0\u9ad8',
+  '\u65b0\u4f4e',
+  '\u964d\u51c6',
+  '\u964d\u606f',
+  '\u52a0\u606f',
+  '\u7f8e\u8054\u50a8',
+  '\u592e\u884c',
+  '\u653f\u6cbb\u5c40',
+  '\u5173\u7a0e',
+  '\u56de\u8d2d',
+  '\u8d85\u9884\u671f',
+]
+
+const ROUTINE_FILLER_MARKERS = [
+  '\u5927\u5b97\u4ea4\u6613',
+  '\u878d\u8d44\u878d\u5238',
+  '\u4e24\u878d\u4f59\u989d',
+  '\u9f99\u864e\u699c\u6570\u636e',
+]
+
+export function classifyPulseSentiment(
+  title: string,
+  summary: string
+): PulseSentiment {
+  const titleLower = title.toLowerCase()
+  const summaryLower = summary.toLowerCase()
+  let bullish = 0
+  let bearish = 0
+
+  for (const marker of BULLISH_MARKERS) {
+    if (titleLower.includes(marker)) bullish += 2
+    else if (summaryLower.includes(marker)) bullish += 1
+  }
+  for (const marker of BEARISH_MARKERS) {
+    if (titleLower.includes(marker)) bearish += 2
+    else if (summaryLower.includes(marker)) bearish += 1
+  }
+
+  if (bullish > bearish) return 'bullish'
+  if (bearish > bullish) return 'bearish'
+  return 'neutral'
+}
+
+export function classifyPulseCategory(
+  title: string,
+  summary: string,
+  kind: IntelKind
+): PulseCategory {
+  if (kind === 'rumor') return 'rumor'
+  const haystack = `${title} ${summary}`.toLowerCase()
+  if (POLICY_MARKERS.some((marker) => haystack.includes(marker))) return 'policy'
+  if (MACRO_MARKERS.some((marker) => haystack.includes(marker))) return 'macro'
+  if (SECTOR_MARKERS.some((marker) => haystack.includes(marker))) return 'sector'
+  return 'market'
+}
+
+export function detectPulseScopes(title: string, summary: string): string[] {
+  const haystack = `${title} ${summary}`.toLowerCase()
+  const scopes: string[] = []
+  if (
+    ['a\u80a1', '\u6caa\u6307', '\u6df1\u6210\u6307', '\u521b\u4e1a\u677f', '\u79d1\u521b', '\u5317\u4ea4\u6240', '\u4e0a\u8bc1', '\u6caa\u6df1', '\u4e2d\u8bc1', '\u592e\u884c', '\u8bc1\u76d1\u4f1a'].some(
+      (m) => haystack.includes(m)
+    )
+  ) {
+    scopes.push('CN')
+  }
+  if (['\u6e2f\u80a1', '\u6052\u751f', '\u6052\u6307', '\u6052\u79d1', '\u5357\u5411', '\u6e2f\u4ea4\u6240', '\u817e\u8baf', '\u963f\u91cc'].some((m) => haystack.includes(m))) {
+    scopes.push('HK')
+  }
+  if (
+    ['\u7f8e\u80a1', '\u7eb3\u65af\u8fbe\u514b', '\u7eb3\u6307', '\u6807\u666e', '\u9053\u6307', '\u7f8e\u8054\u50a8', '\u534e\u5c14\u8857', '\u7f8e\u503a', '\u4e2d\u6982', 'nasdaq', 'fomc', 'fed'].some(
+      (m) => haystack.includes(m)
+    )
+  ) {
+    scopes.push('US')
+  }
+  if (
+    ['\u9ec4\u91d1', '\u539f\u6cb9', '\u7f8e\u5143', '\u6c47\u7387', '\u975e\u519c', 'cpi', 'gdp', '\u5730\u7f18', '\u592e\u884c', '\u7f8e\u8054\u50a8', '\u5173\u7a0e'].some(
+      (m) => haystack.includes(m)
+    )
+  ) {
+    scopes.push('MACRO')
+  }
+  return scopes.length ? scopes : ['CN']
+}
+
+function titleFingerprint(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/[\s\p{P}\p{S}]+/gu, '')
+    .trim()
+}
+
+function isNearDuplicateTitle(a: string, b: string): boolean {
+  if (!a || !b) return false
+  if (a === b || a.includes(b) || b.includes(a)) return true
+  if (a.length < 6 || b.length < 6) return false
+  const bigramsA = new Set<string>()
+  for (let i = 0; i < a.length - 1; i += 1) bigramsA.add(a.slice(i, i + 2))
+  let overlap = 0
+  const totalB = b.length - 1
+  for (let i = 0; i < totalB; i += 1) {
+    if (bigramsA.has(b.slice(i, i + 2))) overlap += 1
+  }
+  const similarity = (2 * overlap) / (bigramsA.size + totalB)
+  return similarity >= 0.68
+}
+
+function pulseId(item: MobileIntelItem): string {
+  const seed = item.url || `${item.source}:${titleFingerprint(item.title)}`
+  let hash = 2166136261
+  for (let i = 0; i < seed.length; i += 1) {
+    hash ^= seed.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+  return `pulse-${(hash >>> 0).toString(36)}`
+}
+
+export function rankMarketPulse(
+  items: MobileIntelItem[],
+  options: {
+    targets?: PulseTarget[]
+    nowMs?: number
+    limit?: number
+  } = {}
+): MarketPulseItem[] {
+  const nowMs = options.nowMs ?? Date.now()
+  const limit = Math.max(1, options.limit ?? 5)
+  const targets = options.targets ?? []
+
+  const preparedTargets = targets.map((target) => ({
+    ...target,
+    codeLower: target.symbol.trim().toLowerCase(),
+    nameLower: target.name.trim().toLowerCase(),
+    keyword: extractSearchKeyword(target.name, target.asset_type),
+    keywordLower: extractSearchKeyword(target.name, target.asset_type).toLowerCase(),
+  }))
+  const userMarkets = new Set(
+    targets.map((target) => (target.market === 'FUND' ? 'CN' : target.market))
+  )
+
+  // Step 1: filter stale & dedupe by URL and near-duplicate title
+  const dedupedByKey = new Map<string, MobileIntelItem>()
+  for (const item of items) {
+    if (!item.title.trim()) continue
+    if (recencyScore(item.published_at, nowMs) < 0) continue
+    const key = (item.url || `${item.source}:${titleFingerprint(item.title)}`)
+      .split('#', 1)[0]
+      .replace(/\/+$/, '')
+    const existing = dedupedByKey.get(key)
+    if (!existing || (item.published_at ?? '') > (existing.published_at ?? '')) {
+      dedupedByKey.set(key, item)
+    }
+  }
+
+  // Step 2: score each candidate
+  const candidates: Array<{ item: MarketPulseItem; fp: string }> = []
+  for (const raw of dedupedByKey.values()) {
+    const titleLower = raw.title.toLowerCase()
+    const summaryLower = raw.summary.toLowerCase()
+    const sentiment = classifyPulseSentiment(raw.title, raw.summary)
+    const category = classifyPulseCategory(raw.title, raw.summary, raw.kind)
+    const scopeTags = detectPulseScopes(raw.title, raw.summary)
+
+    let matchScore = 0
+    const matchedNames: string[] = []
+    let matchedInstrumentId: number | null = null
+
+    for (const target of preparedTargets) {
+      let hit = 0
+      if (target.codeLower && target.codeLower.length >= 3) {
+        if (titleLower.includes(target.codeLower)) hit = Math.max(hit, 46)
+        else if (summaryLower.includes(target.codeLower)) hit = Math.max(hit, 30)
+      }
+      if (target.nameLower && target.nameLower.length >= 2) {
+        if (titleLower.includes(target.nameLower)) hit = Math.max(hit, 44)
+        else if (summaryLower.includes(target.nameLower)) hit = Math.max(hit, 28)
+      }
+      if (
+        target.keywordLower &&
+        target.keywordLower.length >= 2 &&
+        target.keywordLower !== target.nameLower
+      ) {
+        if (titleLower.includes(target.keywordLower)) hit = Math.max(hit, 36)
+        else if (summaryLower.includes(target.keywordLower)) hit = Math.max(hit, 22)
+      }
+      if (hit > 0) {
+        if (hit > matchScore) {
+          matchScore = hit
+          matchedInstrumentId = target.instrument_id
+        }
+        const label =
+          target.asset_type === 'stock'
+            ? target.name
+            : target.keyword || target.name
+        if (!matchedNames.includes(label)) {
+          matchedNames.push(label)
+        }
+      }
+    }
+
+    const scopeBonus = scopeTags.some((scope) => userMarkets.has(scope)) ? 12 : 0
+    const categoryBonus =
+      category === 'policy'
+        ? 16
+        : category === 'macro'
+          ? 14
+          : category === 'sector'
+            ? 12
+            : 8
+    const sentimentBonus = sentiment === 'neutral' ? 0 : 6
+    const impactBonus = HIGH_IMPACT_MARKERS.some(
+      (marker) => titleLower.includes(marker) || summaryLower.includes(marker)
+    )
+      ? 10
+      : 0
+    const fillerPenalty = ROUTINE_FILLER_MARKERS.some((marker) =>
+      titleLower.includes(marker)
+    )
+      ? -22
+      : 0
+    const recency = Math.max(0, recencyScore(raw.published_at, nowMs))
+    const kindBonus = raw.kind === 'official' ? 6 : raw.kind === 'media' ? 3 : 2
+
+    const totalScore = Math.max(
+      0,
+      Math.min(
+        100,
+        matchScore +
+          scopeBonus +
+          categoryBonus +
+          sentimentBonus +
+          impactBonus +
+          fillerPenalty +
+          recency +
+          kindBonus
+      )
+    )
+
+    candidates.push({
+      fp: titleFingerprint(raw.title),
+      item: {
+        id: pulseId(raw),
+        title: raw.title,
+        summary: raw.summary || raw.title,
+        url: raw.url,
+        source: raw.source,
+        published_at: raw.published_at,
+        sentiment,
+        category,
+        kind: raw.kind,
+        scope_tags: scopeTags,
+        matched_names: matchedNames.slice(0, 2),
+        matched_instrument_id: matchedInstrumentId,
+        score: totalScore,
+      },
+    })
+  }
+
+  candidates.sort((a, b) => {
+    if (b.item.score !== a.item.score) return b.item.score - a.item.score
+    return (b.item.published_at ?? '').localeCompare(a.item.published_at ?? '')
+  })
+
+  // Step 3: deduplicate near-identical titles
+  const uniqueCandidates: Array<{ item: MarketPulseItem; fp: string }> = []
+  for (const candidate of candidates) {
+    if (uniqueCandidates.some((kept) => isNearDuplicateTitle(kept.fp, candidate.fp))) {
+      continue
+    }
+    uniqueCandidates.push(candidate)
+  }
+
+  // Step 4: prioritize user-matched items first (capped at 2 per target for diversity),
+  // then backfill remaining slots up to limit with market-wide events.
+  const matchedPool = uniqueCandidates.filter(
+    (entry) => entry.item.matched_names.length > 0
+  )
+  const marketPool = uniqueCandidates.filter(
+    (entry) => entry.item.matched_names.length === 0
+  )
+
+  const picked: MarketPulseItem[] = []
+  const perTargetCount = new Map<string, number>()
+  const overflowMatched: MarketPulseItem[] = []
+
+  for (const entry of matchedPool) {
+    if (picked.length >= limit) break
+    const primary = entry.item.matched_names[0] ?? ''
+    const seen = perTargetCount.get(primary) ?? 0
+    if (seen < 2) {
+      picked.push(entry.item)
+      perTargetCount.set(primary, seen + 1)
+    } else {
+      overflowMatched.push(entry.item)
+    }
+  }
+
+  for (const entry of marketPool) {
+    if (picked.length >= limit) break
+    picked.push(entry.item)
+  }
+
+  for (const item of overflowMatched) {
+    if (picked.length >= limit) break
+    picked.push(item)
+  }
+
+  return picked
+}
+
+const PULSE_FALLBACK_QUERY =
+  'A\u80a1 \u6e2f\u7f8e\u80a1 \u5e02\u573a\u70ed\u70b9 \u5927\u4e8b\u4ef6 \u60c5\u7eea'
+
+export async function fetchMarketPulse(options: {
+  targets?: PulseTarget[]
+  newsSettings?: NewsSettings
+  nowMs?: number
+  limit?: number
+  http?: IntelHttpFetcher
+}): Promise<MarketPulsePayload> {
+  const nowMs = options.nowMs ?? Date.now()
+  const limit = Math.max(1, options.limit ?? 5)
+  const targets = options.targets ?? []
+  const newsSettings: NewsSettings = options.newsSettings ?? {
+    enabled: true,
+    provider: 'eastmoney',
+    api_key: '',
+  }
+  const http = options.http ?? nativeHttpRequest
+  const asOf = new Date(nowMs).toISOString()
+
+  if (!newsSettings.enabled) {
+    return {
+      items: [],
+      as_of: asOf,
+      source: newsSettings.provider || 'eastmoney',
+      freshness: 'live',
+      disabled: true,
+    }
+  }
+
+  // Pick up to 3 distinct keywords from user watchlist/portfolio for targeted lookup
+  const seenKeywords = new Set<string>()
+  const targetKeywords: string[] = []
+  for (const target of targets) {
+    const keyword = extractSearchKeyword(target.name, target.asset_type)
+    if (!keyword || seenKeywords.has(keyword)) continue
+    seenKeywords.add(keyword)
+    targetKeywords.push(keyword)
+    if (targetKeywords.length >= 3) break
+  }
+
+  const useExternal =
+    newsSettings.provider !== 'eastmoney' && Boolean(newsSettings.api_key.trim())
+  const externalQuery = targetKeywords.length
+    ? `${targetKeywords.slice(0, 2).join(' ')} ${PULSE_FALLBACK_QUERY}`
+    : PULSE_FALLBACK_QUERY
+
+  const [fastRes, targetRes, extRes] = await Promise.all([
+    fetchEastmoneyFastNews(http)
+      .then((items) => ({ ok: true as const, items }))
+      .catch(() => ({ ok: false as const, items: [] as MobileIntelItem[] })),
+    Promise.allSettled(
+      targetKeywords.map((keyword) => fetchEastmoneyNews(keyword, http))
+    ),
+    useExternal
+      ? fetchExternalSearch(
+          externalQuery,
+          newsSettings.provider,
+          newsSettings.api_key,
+          http
+        )
+          .then((items) => ({ ok: true as const, items }))
+          .catch(() => ({ ok: false as const, items: [] as MobileIntelItem[] }))
+      : Promise.resolve({ ok: false as const, items: [] as MobileIntelItem[] }),
+  ])
+
+  const raw: MobileIntelItem[] = []
+  let hasEastmoney = false
+  if (fastRes.ok) {
+    raw.push(...fastRes.items)
+    if (fastRes.items.length > 0) hasEastmoney = true
+  }
+  for (const result of targetRes) {
+    if (result.status === 'fulfilled') {
+      raw.push(...result.value)
+      if (result.value.length > 0) hasEastmoney = true
+    }
+  }
+  const hasExternal = extRes.ok && extRes.items.length > 0
+  if (hasExternal) {
+    raw.push(...extRes.items)
+  }
+
+  const source =
+    hasEastmoney && hasExternal
+      ? `eastmoney+${newsSettings.provider}`
+      : hasExternal
+        ? newsSettings.provider
+        : 'eastmoney'
+  const anySuccess = fastRes.ok || extRes.ok || targetRes.some((r) => r.status === 'fulfilled')
+
+  const ranked = rankMarketPulse(raw, { targets, nowMs, limit })
+  return {
+    items: ranked,
+    as_of: asOf,
+    source,
+    freshness: anySuccess && ranked.length > 0 ? 'live' : 'stale',
   }
 }

@@ -6,10 +6,13 @@ import { api } from '../../../src/crazygame/api'
 import { PortfolioReportView } from '../components/PortfolioReportView'
 import {
   changeClass,
+  formatDateTime,
   formatPercent,
+  type Language,
 } from '../../../src/crazygame/lib'
 import type {
   InboxMessage,
+  MarketPulseItem,
   NotifyChannel,
   RecognizedInstrument,
 } from '../../../src/crazygame/types'
@@ -48,6 +51,91 @@ export function MessageSheet({
           content={message.body}
           payload={message.report_payload}
         />
+      </div>
+    </Sheet>
+  )
+}
+
+function pulseSentimentKey(sentiment: MarketPulseItem['sentiment']): string {
+  if (sentiment === 'bullish') return 'overview.pulseSentimentBullish'
+  if (sentiment === 'bearish') return 'overview.pulseSentimentBearish'
+  return 'overview.pulseSentimentNeutral'
+}
+
+function pulseCategoryKey(category: MarketPulseItem['category']): string {
+  if (category === 'policy') return 'overview.pulseCategoryPolicy'
+  if (category === 'macro') return 'overview.pulseCategoryMacro'
+  if (category === 'sector') return 'overview.pulseCategorySector'
+  if (category === 'rumor') return 'overview.pulseCategoryRumor'
+  return 'overview.pulseCategoryMarket'
+}
+
+function pulseScopeKey(scope: string): string {
+  if (scope === 'HK') return 'overview.pulseScopeHK'
+  if (scope === 'US') return 'overview.pulseScopeUS'
+  if (scope === 'MACRO') return 'overview.pulseScopeMACRO'
+  return 'overview.pulseScopeCN'
+}
+
+export function MarketPulseSheet({
+  item,
+  onClose,
+  onAskAi,
+}: {
+  item: MarketPulseItem
+  onClose: () => void
+  onAskAi: (item: MarketPulseItem) => void
+}) {
+  const { t, i18n } = useTranslation()
+  const language = i18n.language as Language
+  const timeText = item.published_at
+    ? formatDateTime(item.published_at, language)
+    : ''
+  const subtitle = [item.source, timeText].filter(Boolean).join(' · ')
+
+  return (
+    <Sheet
+      title={item.title}
+      subtitle={subtitle}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn btn-secondary" onClick={onClose}>
+            {t('common.close')}
+          </button>
+          <button
+            type="button"
+            className="btn btn-accent"
+            onClick={() => onAskAi(item)}
+          >
+            <Sparkles size={15} />
+            {t('overview.pulseAskAi')}
+          </button>
+        </>
+      }
+    >
+      <div className="pulse-sheet-tags">
+        <span className={`pulse-badge is-${item.sentiment}`}>
+          {t(pulseSentimentKey(item.sentiment))}
+        </span>
+        <span className="tag soft">{t(pulseCategoryKey(item.category))}</span>
+        {item.scope_tags.map((scope) => (
+          <span className="tag soft" key={scope}>
+            {t(pulseScopeKey(scope))}
+          </span>
+        ))}
+        {item.matched_names.map((name) => (
+          <span className="pulse-match-pill" key={name}>
+            {t('overview.pulseMatched', { name })}
+          </span>
+        ))}
+      </div>
+      <div className="pulse-sheet-body">
+        <p>{item.summary}</p>
+      </div>
+      <div className="pulse-sheet-meta">
+        <span>{t('overview.pulseSourceLabel', { source: item.source })}</span>
+        {timeText ? <span>{timeText}</span> : null}
       </div>
     </Sheet>
   )

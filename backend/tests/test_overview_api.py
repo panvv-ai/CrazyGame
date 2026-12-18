@@ -193,3 +193,129 @@ def test_insight_204_when_no_report(tmp_path: Path):
     cn_id, _ = seed_instruments(client)
     create_portfolio(client, "空组合", [cn_id], 20000.0)
     assert client.get("/api/overview/insight").status_code == 204
+
+
+def test_overview_pulse_prioritizes_watchlist_and_backfills_top5(
+    tmp_path: Path, monkeypatch
+):
+    from datetime import datetime, timezone
+    from src.crazygame.services.ai_news import IntelItem, NewsService
+
+    client = make_client(tmp_path)
+    cn_id, _ = seed_instruments(client)
+    client.post(
+        "/api/watchlist",
+        json={
+            "symbol": "600519",
+            "name": "贵州茅台",
+            "market": "CN",
+            "asset_type": "stock",
+            "currency": "CNY",
+            "quote_mode": "realtime",
+            "kind": "stock",
+        },
+    )
+    now = datetime.now(timezone.utc)
+    fake_items = [
+        IntelItem(
+            title="央行宣布降准0.25个百分点，释放流动性",
+            summary="提振市场情绪",
+            url="https://em.test/1",
+            source="财联社",
+            published_at=now,
+        ),
+        IntelItem(
+            title="贵州茅台回购进展披露，白酒板块大涨",
+            summary="业绩稳健超预期",
+            url="https://em.test/2",
+            source="东财7x24快讯",
+            published_at=now,
+        ),
+        IntelItem(
+            title="美联储释放鹰派信号，纳指下挫",
+            summary="美债收益率走高",
+            url="https://em.test/3",
+            source="东财7x24快讯",
+            published_at=now,
+        ),
+        IntelItem(
+            title="国际黄金突破新高，原油走强",
+            summary="地缘局势升温",
+            url="https://em.test/4",
+            source="东财7x24快讯",
+            published_at=now,
+        ),
+        IntelItem(
+            title="算力芯片板块午后异动拉升",
+            summary="AI资本开支加速",
+            url="https://em.test/5",
+            source="东财7x24快讯",
+            published_at=now,
+        ),
+        IntelItem(
+            title="新能源锂电上游价格企稳",
+            summary="行业排产回暖",
+            url="https://em.test/6",
+            source="东财7x24快讯",
+            published_at=now,
+        ),
+    ]
+    monkeypatch.setattr(
+        NewsService, "fetch_fast_news", lambda self, limit=40: fake_items
+    )
+
+    resp = client.get("/api/overview/pulse?limit=5")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["freshness"] == "live"
+    assert body["source"]
+    assert body["as_of"]
+    assert len(body["items"]) == 5
+    assert body["items"][0]["matched_instrument_id"] == cn_id
+    assert body["items"][0]["sentiment"] == "bullish"
+    assert body["items"][1]["matched_names"] == []
+
+
+def test_overview_pulse_uses_configured_external_provider_and_respects_disabled(
+    tmp_path: Path, monkeypatch
+):
+    from datetime import datetime, timezone
+    from src.crazygame.services.ai_news import IntelItem, NewsService
+
+    client = make_client(tmp_path)
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(
+        NewsService,
+        "_provider_config",
+        lambda self: {"enabled": True, "provider": "bocha", "api_key": "secret"},
+    )
+    monkeypatch.setattr(NewsService, "fetch_fast_news", lambda self, limit=40: [])
+    monkeypatch.setattr(
+        NewsService,
+        "_fetch_external",
+        lambda self, keyword, provider, api_key: [
+            IntelItem(
+                title="博查检索：算力板块突发大涨",
+                summary="市场情绪走强",
+                url="https://bocha.test/1",
+                source="博查财经",
+                published_at=now,
+            )
+        ],
+    )
+    resp = client.get("/api/overview/pulse?limit=5")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["source"] == "bocha"
+    assert len(body["items"]) == 1
+    assert body["items"][0]["source"] == "博查财经"
+
+    monkeypatch.setattr(
+        NewsService,
+        "_provider_config",
+        lambda self: {"enabled": False, "provider": "bocha", "api_key": "secret"},
+    )
+    disabled = client.get("/api/overview/pulse?limit=5").json()
+    assert disabled["disabled"] is True
+    assert disabled["items"] == []
+

@@ -1,20 +1,20 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
-import { ChevronRight, Settings } from 'lucide-react'
+import { ChevronRight, RefreshCw, Settings } from 'lucide-react'
 
 import { api } from '../../../src/crazygame/api'
 import { PortfolioReportView } from '../components/PortfolioReportView'
 import {
   changeClass,
-  formatMoney,
   formatPercent,
   type Language,
 } from '../../../src/crazygame/lib'
 import type {
-  InboxMessage,
+  MarketPulseItem,
+  MarketPulsePayload,
   OverviewInsight,
   RankingItem,
-  WatchlistMover,
 } from '../../../src/crazygame/types'
 import {
   EmptyState,
@@ -26,13 +26,51 @@ import {
 } from '../components/ui'
 import { useMobile } from '../context'
 
+function sentimentKey(sentiment: MarketPulseItem['sentiment']): string {
+  if (sentiment === 'bullish') return 'overview.pulseSentimentBullish'
+  if (sentiment === 'bearish') return 'overview.pulseSentimentBearish'
+  return 'overview.pulseSentimentNeutral'
+}
+
+function categoryKey(category: MarketPulseItem['category']): string {
+  if (category === 'policy') return 'overview.pulseCategoryPolicy'
+  if (category === 'macro') return 'overview.pulseCategoryMacro'
+  if (category === 'sector') return 'overview.pulseCategorySector'
+  if (category === 'rumor') return 'overview.pulseCategoryRumor'
+  return 'overview.pulseCategoryMarket'
+}
+
+function formatPulseTime(
+  value: string | null,
+  language: Language,
+  t: TFunction
+): string {
+  if (!value) return ''
+  const ms = Date.parse(value)
+  if (!Number.isFinite(ms)) return ''
+  const diffMin = Math.floor((Date.now() - ms) / 60_000)
+  if (diffMin >= 0 && diffMin < 2) return t('overview.pulseJustNow')
+  if (diffMin >= 2 && diffMin < 60) {
+    return t('overview.pulseMinutesAgo', { count: diffMin })
+  }
+  const diffHr = Math.floor(diffMin / 60)
+  if (diffHr >= 1 && diffHr < 24) {
+    return t('overview.pulseHoursAgo', { count: diffHr })
+  }
+  return new Intl.DateTimeFormat(language, {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(new Date(ms))
+}
+
 export function Overview({
   onOpenPortfolio,
-  onOpenMessages,
   onOpenSettings,
 }: {
   onOpenPortfolio: (id: number) => void
-  onOpenMessages: () => void
   onOpenSettings: () => void
 }) {
   const { t, i18n } = useTranslation()
@@ -40,28 +78,60 @@ export function Overview({
   const language = i18n.language as Language
   const [ranking, setRanking] = useState<RankingItem[]>([])
   const [insight, setInsight] = useState<OverviewInsight | null>(null)
-  const [unread, setUnread] = useState<InboxMessage[]>([])
-  const [movers, setMovers] = useState<WatchlistMover[]>([])
+  const [pulse, setPulse] = useState<MarketPulsePayload | null>(null)
   const [sort, setSort] = useState<'return' | 'day'>('return')
   const [loading, setLoading] = useState(true)
+  const [pulseLoading, setPulseLoading] = useState(true)
   const [rankingLoading, setRankingLoading] = useState(true)
+
+  const loadPulse = useCallback((forceRefresh = false) => {
+    setPulseLoading(true)
+    return api
+      .overviewPulse(5, forceRefresh)
+      .then((payload) => {
+        setPulse(payload)
+      })
+      .catch(() => {
+        setPulse((current) => current ?? null)
+      })
+      .finally(() => {
+        setPulseLoading(false)
+      })
+  }, [])
 
   useEffect(() => {
     let active = true
     setLoading(true)
-    Promise.allSettled([
-      api.overviewInsight(),
-      api.inbox(true),
-      api.watchlistMovers(4),
-    ]).then((results) => {
-      if (!active) return
-      const [insightResult, inboxResult, moversResult] = results
-      if (insightResult.status === 'fulfilled') setInsight(insightResult.value)
-      if (inboxResult.status === 'fulfilled') setUnread(inboxResult.value.items)
-      if (moversResult.status === 'fulfilled') setMovers(moversResult.value.items)
-    }).finally(() => {
-      if (active) setLoading(false)
-    })
+    api
+      .overviewInsight()
+      .then((payload) => {
+        if (active) setInsight(payload)
+      })
+      .catch(() => {
+        if (active) setInsight(null)
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [refreshKey])
+
+  useEffect(() => {
+    let active = true
+    setPulseLoading(true)
+    api
+      .overviewPulse(5, false)
+      .then((payload) => {
+        if (active) setPulse(payload)
+      })
+      .catch(() => {
+        if (active) setPulse((current) => current ?? null)
+      })
+      .finally(() => {
+        if (active) setPulseLoading(false)
+      })
     return () => {
       active = false
     }
@@ -85,6 +155,8 @@ export function Overview({
       active = false
     }
   }, [sort, refreshKey])
+
+  const pulseItems = pulse?.items ?? []
 
   return (
     <>
@@ -205,66 +277,84 @@ export function Overview({
 
         <section className="section">
           <SectionHead
-            title={t('overview.unreadTitle')}
-            subtitle={t('alerts.unreadCount', { count: unread.length })}
+            title={t('overview.pulseTitle')}
+            subtitle={
+              pulse?.freshness === 'stale' && pulseItems.length
+                ? `${t('overview.pulseSub')} · ${t('overview.pulseStale')}`
+                : t('overview.pulseSub')
+            }
+            action={
+              <button
+                type="button"
+                className="icon-btn sm"
+                data-testid="pulse-refresh"
+                disabled={pulseLoading}
+                onClick={() => void loadPulse(true)}
+                aria-label={t('overview.pulseRefresh')}
+              >
+                <RefreshCw
+                  size={14}
+                  className={pulseLoading ? 'is-spinning' : undefined}
+                />
+              </button>
+            }
           />
-          <div className="card">
-            {loading ? (
-              <p className="loading-line">{t('common.loading')}</p>
-            ) : unread.length ? (
-              <div className="unread-list">
-                {unread.map((message) => (
-                  <button
-                    type="button"
-                    className="unread-row"
-                    key={message.id}
-                    onClick={() => openModal({ type: 'message', message })}
-                  >
-                    <span className="mark unread-dot" />
-                    <span>
-                      <strong>{message.title}</strong>
-                      <p>{message.summary}</p>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <p className="section-note">{t('overview.unreadEmpty')}</p>
-            )}
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm btn-block"
-              style={{ marginTop: 12 }}
-              onClick={onOpenMessages}
-            >
-              {t('overview.viewAllMessages')}
-            </button>
-          </div>
-        </section>
-
-        <section className="section">
-          <SectionHead title={t('overview.movers')} subtitle={t('overview.moversSub')} />
-          {loading ? (
+          {pulseLoading && !pulseItems.length ? (
             <p className="loading-line">{t('common.loading')}</p>
-          ) : movers.length ? (
-            <div className="mover-scroll">
-              {movers.map((mover) => (
-                <div className="mover" key={mover.instrument_id}>
-                  <div className="name">{mover.name}</div>
-                  <div className="code">
-                    {mover.symbol} · {t(`market.${mover.market}`)}
+          ) : pulseItems.length ? (
+            <div className="mover-scroll pulse-scroll">
+              {pulseItems.map((item, index) => (
+                <button
+                  type="button"
+                  className={`pulse-card is-${item.sentiment}`}
+                  key={item.id}
+                  onClick={() => openModal({ type: 'pulse', item })}
+                >
+                  <div className="pulse-card-top">
+                    <span className="pulse-rank">#{index + 1}</span>
+                    <span className={`pulse-badge is-${item.sentiment}`}>
+                      {t(sentimentKey(item.sentiment))}
+                    </span>
+                    <span className="tag soft">{t(categoryKey(item.category))}</span>
                   </div>
-                  <div className="price">
-                    {formatMoney(mover.current_price, 'CNY', language)}
+                  <strong className="pulse-card-title">{item.title}</strong>
+                  <p className="pulse-card-summary">{item.summary}</p>
+                  <div className="pulse-card-foot">
+                    {item.matched_names.length ? (
+                      <span className="pulse-match-pill">
+                        {t('overview.pulseMatched', { name: item.matched_names[0] })}
+                      </span>
+                    ) : (
+                      <span className="pulse-source">{item.source}</span>
+                    )}
+                    <span className="pulse-time">
+                      {formatPulseTime(item.published_at, language, t)}
+                    </span>
                   </div>
-                  <div className={`pct ${changeClass(mover.change_pct)}`}>
-                    {formatPercent(mover.change_pct)}
-                  </div>
-                </div>
+                </button>
               ))}
             </div>
+          ) : pulse?.disabled ? (
+            <EmptyState
+              inline
+              title={t('overview.pulseDisabled')}
+              body={t('overview.pulseDisabledSub')}
+              action={
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={onOpenSettings}
+                >
+                  {t('nav.settings')}
+                </button>
+              }
+            />
           ) : (
-            <EmptyState title={t('overview.moversEmpty')} body={t('overview.moversSub')} />
+            <EmptyState
+              inline
+              title={t('overview.pulseEmpty')}
+              body={t('overview.pulseEmptySub')}
+            />
           )}
         </section>
 

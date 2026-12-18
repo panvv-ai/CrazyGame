@@ -5,6 +5,7 @@ import type {
   CreatedAlertRule,
   InboxMessage,
   Instrument,
+  MarketPulsePayload,
   NotifyChannel,
   OverviewAggregate,
   OverviewInsight,
@@ -273,6 +274,10 @@ export const api = {
   overviewRanking: (sort: 'return' | 'day' = 'return') =>
     request<{ items: RankingItem[] }>(`/overview/ranking?sort=${sort}`),
   overviewInsight: () => request<OverviewInsight | null>('/overview/insight'),
+  overviewPulse: (limit = 5, refresh = false) =>
+    request<MarketPulsePayload>(
+      `/overview/pulse?limit=${limit}${refresh ? '&refresh=1' : ''}`
+    ),
   watchlistMovers: (limit = 4) =>
     request<{ items: WatchlistMover[] }>(`/watchlist/movers?limit=${limit}`),
 

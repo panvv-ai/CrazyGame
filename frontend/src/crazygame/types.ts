@@ -413,6 +413,33 @@ export interface OverviewInsight {
   payload?: PortfolioReport['payload']
 }
 
+export type PulseSentiment = 'bullish' | 'bearish' | 'neutral'
+export type PulseCategory = 'policy' | 'macro' | 'sector' | 'market' | 'rumor'
+
+export interface MarketPulseItem {
+  id: string
+  title: string
+  summary: string
+  url: string
+  source: string
+  published_at: string | null
+  sentiment: PulseSentiment
+  category: PulseCategory
+  kind: 'official' | 'media' | 'rumor'
+  scope_tags: string[]
+  matched_names: string[]
+  matched_instrument_id: number | null
+  score: number
+}
+
+export interface MarketPulsePayload {
+  items: MarketPulseItem[]
+  as_of: string
+  source: string
+  freshness: 'live' | 'stale'
+  disabled?: boolean
+}
+
 // Still referenced by the Android local store (mobileApi); the web client no longer uses these.
 export type GroupScope =
   | 'stock_cn'

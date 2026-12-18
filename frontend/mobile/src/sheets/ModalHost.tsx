@@ -1,8 +1,15 @@
 import { useTranslation } from 'react-i18next'
 
 import { api } from '../../../src/crazygame/api'
+import type { MarketPulseItem } from '../../../src/crazygame/types'
 import { AlertFormSheet, RuleMenuSheet } from './AlertSheets'
-import { ChannelsModal, InstrumentSheet, MessageSheet, RecognizeSheet } from './MiscSheets'
+import {
+  ChannelsModal,
+  InstrumentSheet,
+  MarketPulseSheet,
+  MessageSheet,
+  RecognizeSheet,
+} from './MiscSheets'
 import { PortfolioFormSheet, PortfolioMenuSheet } from './PortfolioSheets'
 import { SubscriptionSheet } from './SubscriptionSheet'
 import { TradeSheet } from './TradeSheet'
@@ -15,6 +22,7 @@ export function ModalHost({
   onSaved,
   notify,
   onAskAi,
+  onAskAiPulse,
   registerBack,
 }: {
   modal: ModalState
@@ -22,6 +30,7 @@ export function ModalHost({
   onSaved: () => void
   notify: (message: string) => void
   onAskAi: (instrumentId: number) => void
+  onAskAiPulse: (item: MarketPulseItem) => void
   registerBack: (handler: (() => void) | null) => void
 }) {
   const { t } = useTranslation()
@@ -94,6 +103,15 @@ export function ModalHost({
   }
   if (modal.type === 'message') {
     return <MessageSheet message={modal.message} onClose={onClose} />
+  }
+  if (modal.type === 'pulse') {
+    return (
+      <MarketPulseSheet
+        item={modal.item}
+        onClose={onClose}
+        onAskAi={onAskAiPulse}
+      />
+    )
   }
   if (modal.type === 'deleteMessages') {
     return (

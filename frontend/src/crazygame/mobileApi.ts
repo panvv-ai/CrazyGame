@@ -59,9 +59,11 @@ import {
   type ReportNarrative,
 } from './portfolioReport'
 import {
+  fetchMarketPulse,
   fetchPortfolioIntel,
   testMobileNewsProvider,
   type PortfolioIntelBundle,
+  type PulseTarget,
 } from './mobileIntel'
 import {
   CHAT_TOOLS,
@@ -86,6 +88,12 @@ const CJK_BEIJING = '\u5317'
 const CJK_HONG_KONG = '\u6e2f'
 const CJK_UNITED_STATES = '\u7f8e'
 let cachedState: MobileState | null = null
+let cachedPulse: {
+  key: string
+  fetchedAt: number
+  payload: import('./types').MarketPulsePayload
+} | null = null
+const PULSE_CACHE_TTL_MS = 5 * 60 * 1000
 
 interface StoredInstrument extends Instrument {
   id: number
@@ -2256,6 +2264,85 @@ export async function mobileApiRequest<T>(
     } satisfies OverviewInsight as T
   }
 
+  if (url.pathname === '/overview/pulse') {
+    const limit = Math.min(
+      10,
+      Math.max(1, Number(url.searchParams.get('limit') || 5))
+    )
+    const refresh = url.searchParams.get('refresh') === '1'
+    const targets: PulseTarget[] = []
+    const seen = new Set<number>()
+
+    // Prefer active portfolio positions first, then watchlist items
+    const netQty = new Map<number, number>()
+    for (const trade of state.portfolio_trades) {
+      const delta = trade.side === 'buy' ? trade.quantity : -trade.quantity
+      netQty.set(trade.instrument_id, (netQty.get(trade.instrument_id) ?? 0) + delta)
+    }
+    for (const [instrumentId, qty] of netQty.entries()) {
+      if (qty <= 1e-6 || seen.has(instrumentId)) continue
+      const inst = findInstrument(state, instrumentId)
+      if (!inst) continue
+      seen.add(instrumentId)
+      targets.push({
+        instrument_id: inst.id,
+        symbol: inst.symbol,
+        name: inst.name,
+        market: inst.market,
+        asset_type: inst.asset_type,
+      })
+    }
+    for (const item of [...state.watchlist].sort(
+      (a, b) => a.sort_order - b.sort_order || a.id - b.id
+    )) {
+      if (seen.has(item.instrument_id)) continue
+      const inst = findInstrument(state, item.instrument_id)
+      if (!inst) continue
+      seen.add(item.instrument_id)
+      targets.push({
+        instrument_id: inst.id,
+        symbol: inst.symbol,
+        name: inst.name,
+        market: inst.market,
+        asset_type: inst.asset_type,
+      })
+    }
+
+    const newsSettings = state.settings.news
+    const cacheKey = `${limit}:${newsSettings.enabled ? '1' : '0'}:${newsSettings.provider}:${newsSettings.api_key ? 'k' : 'n'}:${targets.map((item) => item.instrument_id).join(',')}`
+    const now = Date.now()
+    if (
+      !refresh &&
+      cachedPulse &&
+      cachedPulse.key === cacheKey &&
+      now - cachedPulse.fetchedAt < PULSE_CACHE_TTL_MS
+    ) {
+      return cachedPulse.payload as T
+    }
+
+    const payload = await fetchMarketPulse({
+      targets,
+      newsSettings,
+      limit,
+      nowMs: now,
+    })
+    if (payload.disabled) {
+      cachedPulse = null
+      return payload as T
+    }
+    if (payload.items.length > 0) {
+      cachedPulse = { key: cacheKey, fetchedAt: now, payload }
+      return payload as T
+    }
+    if (cachedPulse && cachedPulse.key === cacheKey && cachedPulse.payload.items.length > 0) {
+      return {
+        ...cachedPulse.payload,
+        freshness: 'stale',
+      } as T
+    }
+    return payload as T
+  }
+
   if (url.pathname === '/watchlist/movers') {
     const limit = Math.min(
       20,
@@ -2868,6 +2955,7 @@ export async function mobileApiRequest<T>(
     if (incoming.ai.api_key === '••••••••') incoming.ai.api_key = state.settings.ai.api_key
     if (incoming.news.api_key === '••••••••') incoming.news.api_key = state.settings.news.api_key
     state.settings = incoming
+    cachedPulse = null
     saveState(state)
     initializeMobileRuntime()
     return maskedSettings(state.settings) as T

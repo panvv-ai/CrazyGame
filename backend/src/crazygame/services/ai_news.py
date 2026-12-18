@@ -626,3 +626,473 @@ class NewsService:
             "limitations": limitations,
             "cache_state": "live" if raw_items else "empty",
         }
+
+    def fetch_fast_news(self, limit: int = 40) -> list[IntelItem]:
+        trace = str(int(datetime.now(timezone.utc).timestamp() * 1000))
+        response = httpx.get(
+            "https://np-listapi.eastmoney.com/comm/web/getFastNewsList",
+            params={
+                "client": "web",
+                "biz": "web_724",
+                "fastColumn": "102",
+                "sortEnd": "",
+                "pageSize": str(limit),
+                "req_trace": trace,
+            },
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "Referer": "https://kuaixun.eastmoney.com/",
+            },
+            timeout=self.timeout_seconds,
+        )
+        response.raise_for_status()
+        return parse_eastmoney_fast_news(response.json())
+
+
+_PULSE_BULLISH = (
+    "大涨",
+    "涨停",
+    "拉升",
+    "走强",
+    "突破",
+    "新高",
+    "飙升",
+    "暴涨",
+    "利好",
+    "增持",
+    "回购",
+    "超预期",
+    "降息",
+    "降准",
+    "刺激",
+    "净流入",
+    "加仓",
+    "上调",
+    "获批",
+    "中标",
+    "大单",
+    "景气",
+    "复苏",
+    "回暖",
+    "预增",
+    "翻倍",
+    "反弹",
+    "放量",
+    "提振",
+    "surge",
+    "rally",
+    "beat",
+    "upgrade",
+    "rate cut",
+)
+_PULSE_BEARISH = (
+    "大跌",
+    "跌停",
+    "跳水",
+    "下挫",
+    "暴跌",
+    "走弱",
+    "新低",
+    "利空",
+    "减持",
+    "下调",
+    "不及预期",
+    "加息",
+    "放鹰",
+    "鹰派",
+    "放缓降息",
+    "制裁",
+    "关税",
+    "净流出",
+    "预警",
+    "风险",
+    "立案",
+    "调查",
+    "违约",
+    "亏损",
+    "下滑",
+    "收紧",
+    "承压",
+    "避险",
+    "plunge",
+    "drop",
+    "miss",
+    "downgrade",
+    "tariff",
+    "sanction",
+    "rate hike",
+)
+_PULSE_POLICY = (
+    "央行",
+    "美联储",
+    "证监会",
+    "国务院",
+    "发改委",
+    "财政部",
+    "工信部",
+    "商务部",
+    "降息",
+    "降准",
+    "利率",
+    "关税",
+    "政策",
+    "监管",
+    "政治局",
+    "国常会",
+    "议息",
+    "fomc",
+    "pboc",
+    "fed",
+)
+_PULSE_MACRO = (
+    "cpi",
+    "ppi",
+    "gdp",
+    "pmi",
+    "非农",
+    "通胀",
+    "汇率",
+    "美元",
+    "黄金",
+    "原油",
+    "美债",
+    "地缘",
+    "中东",
+    "社融",
+    "进出口",
+    "外汇",
+    "流动性",
+    "贵金属",
+)
+_PULSE_SECTOR = (
+    "板块",
+    "概念",
+    "异动",
+    "算力",
+    "芯片",
+    "半导体",
+    "人工智能",
+    "ai",
+    "新能源",
+    "锂电",
+    "医药",
+    "消费",
+    "白酒",
+    "机器人",
+    "军工",
+    "红利",
+    "有色",
+    "银行",
+    "券商",
+    "光伏",
+    "低空",
+    "固态电池",
+    "科技股",
+    "etf",
+)
+_PULSE_RUMOR = (
+    "小作文",
+    "网传",
+    "传闻",
+    "市场传",
+    "据传",
+    "传言",
+    "辟谣",
+    "消息人士",
+    "获悉",
+    "rumor",
+    "unconfirmed",
+)
+_PULSE_OFFICIAL = (
+    "公告",
+    "交易所",
+    "证监会",
+    "财联社",
+    "证券时报",
+    "中国证券报",
+    "上海证券报",
+    "证券日报",
+    "新华社",
+    "央行",
+)
+_PULSE_IMPACT = (
+    "重磅",
+    "突发",
+    "涨停",
+    "跌停",
+    "暴涨",
+    "暴跌",
+    "跳水",
+    "新高",
+    "新低",
+    "降准",
+    "降息",
+    "加息",
+    "美联储",
+    "央行",
+    "政治局",
+    "关税",
+    "回购",
+    "超预期",
+)
+_PULSE_FILLER = ("大宗交易", "融资融券", "两融余额", "龙虎榜数据")
+
+
+def parse_eastmoney_fast_news(payload: dict) -> list[IntelItem]:
+    rows = payload.get("data", {}).get("fastNewsList", []) if isinstance(payload, dict) else []
+    items: list[IntelItem] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        title = _clean_text(row.get("title"))
+        summary = _clean_text(row.get("digest") or row.get("summary"))[:180]
+        if not title and not summary:
+            continue
+        final_title = title or summary[:60]
+        code = str(row.get("code") or "").strip()
+        items.append(
+            IntelItem(
+                title=final_title,
+                summary=summary or final_title,
+                url=f"https://finance.eastmoney.com/a/{code}.html" if code else "",
+                source="东财7x24快讯",
+                published_at=_parse_datetime(row.get("showTime") or row.get("showtime")),
+            )
+        )
+    return items
+
+
+def _pulse_kind(title: str, summary: str, source: str) -> str:
+    hay = f"{title} {summary}".casefold()
+    if any(m in hay for m in _PULSE_RUMOR):
+        return "rumor"
+    src = source.casefold()
+    if any(m in src or m in title.casefold() for m in _PULSE_OFFICIAL):
+        return "official"
+    return "media"
+
+
+def _pulse_sentiment(title: str, summary: str) -> str:
+    tl = title.casefold()
+    sl = summary.casefold()
+    bull = sum(2 if m in tl else 1 for m in _PULSE_BULLISH if m in tl or m in sl)
+    bear = sum(2 if m in tl else 1 for m in _PULSE_BEARISH if m in tl or m in sl)
+    if bull > bear:
+        return "bullish"
+    if bear > bull:
+        return "bearish"
+    return "neutral"
+
+
+def _pulse_category(title: str, summary: str, kind: str) -> str:
+    if kind == "rumor":
+        return "rumor"
+    hay = f"{title} {summary}".casefold()
+    if any(m in hay for m in _PULSE_POLICY):
+        return "policy"
+    if any(m in hay for m in _PULSE_MACRO):
+        return "macro"
+    if any(m in hay for m in _PULSE_SECTOR):
+        return "sector"
+    return "market"
+
+
+def _pulse_scopes(title: str, summary: str) -> list[str]:
+    hay = f"{title} {summary}".casefold()
+    scopes: list[str] = []
+    if any(m in hay for m in ("a股", "沪指", "深成指", "创业板", "科创", "北交所", "上证", "沪深", "中证", "央行", "证监会")):
+        scopes.append("CN")
+    if any(m in hay for m in ("港股", "恒生", "恒指", "恒科", "南向", "港交所", "腾讯", "阿里")):
+        scopes.append("HK")
+    if any(m in hay for m in ("美股", "纳斯达克", "纳指", "标普", "道指", "美联储", "华尔街", "美债", "中概", "nasdaq", "fomc", "fed")):
+        scopes.append("US")
+    if any(m in hay for m in ("黄金", "原油", "美元", "汇率", "非农", "cpi", "gdp", "地缘", "央行", "美联储", "关税")):
+        scopes.append("MACRO")
+    return scopes or ["CN"]
+
+
+def _title_fp(title: str) -> str:
+    return re.sub(r"[\W_]+", "", title.casefold())
+
+
+def _near_duplicate(a: str, b: str) -> bool:
+    if not a or not b:
+        return False
+    if a == b or a in b or b in a:
+        return True
+    if len(a) < 6 or len(b) < 6:
+        return False
+    bg_a = {a[i : i + 2] for i in range(len(a) - 1)}
+    total_b = len(b) - 1
+    overlap = sum(1 for i in range(total_b) if b[i : i + 2] in bg_a)
+    return (2 * overlap) / (len(bg_a) + total_b) >= 0.68
+
+
+def _extract_keyword(name: str, asset_type: str) -> str:
+    cleaned = name.strip()
+    if not cleaned or asset_type == "stock":
+        return cleaned
+    cleaned = re.sub(r"\([^)]*\)|（[^）]*）", "", cleaned)
+    cleaned = re.sub(r"(?i)ETF|LOF|联接[AC]?|指数|基金|[A-C]$", "", cleaned)
+    cleaned = re.sub(r"\s+", "", cleaned).strip()
+    return cleaned if len(cleaned) >= 2 else name.strip()
+
+
+def rank_market_pulse(
+    items: list[IntelItem],
+    *,
+    targets: list[dict] | None = None,
+    limit: int = 5,
+    now: datetime | None = None,
+) -> list[dict]:
+    current = now or datetime.now(timezone.utc)
+    prepared = [
+        {
+            "instrument_id": t["instrument_id"],
+            "symbol": str(t["symbol"]),
+            "name": str(t["name"]),
+            "market": str(t["market"]),
+            "asset_type": str(t["asset_type"]),
+            "code_lower": str(t["symbol"]).strip().casefold(),
+            "name_lower": str(t["name"]).strip().casefold(),
+            "keyword": _extract_keyword(str(t["name"]), str(t["asset_type"])),
+            "keyword_lower": _extract_keyword(str(t["name"]), str(t["asset_type"])).casefold(),
+        }
+        for t in (targets or [])
+    ]
+    user_markets = {
+        "CN" if t["market"] == "FUND" else t["market"] for t in prepared
+    }
+
+    deduped: dict[str, IntelItem] = {}
+    for item in items:
+        if not item.title.strip():
+            continue
+        pub = _normalize_time(item.published_at, current)
+        if pub is not None and current - pub > timedelta(days=3):
+            continue
+        key = (item.url or f"{item.source}:{_title_fp(item.title)}").split("#", 1)[0].rstrip("/")
+        prev = deduped.get(key)
+        if prev is None or (pub and (prev.published_at is None or pub > _normalize_time(prev.published_at, current))):
+            deduped[key] = item
+
+    candidates: list[tuple[str, dict]] = []
+    for raw in deduped.values():
+        tl = raw.title.casefold()
+        sl = raw.summary.casefold()
+        kind = _pulse_kind(raw.title, raw.summary, raw.source)
+        sentiment = _pulse_sentiment(raw.title, raw.summary)
+        category = _pulse_category(raw.title, raw.summary, kind)
+        scopes = _pulse_scopes(raw.title, raw.summary)
+
+        match_score = 0
+        matched_names: list[str] = []
+        matched_id: int | None = None
+        for target in prepared:
+            hit = 0
+            if len(target["code_lower"]) >= 3:
+                if target["code_lower"] in tl:
+                    hit = max(hit, 46)
+                elif target["code_lower"] in sl:
+                    hit = max(hit, 30)
+            if len(target["name_lower"]) >= 2:
+                if target["name_lower"] in tl:
+                    hit = max(hit, 44)
+                elif target["name_lower"] in sl:
+                    hit = max(hit, 28)
+            if len(target["keyword_lower"]) >= 2 and target["keyword_lower"] != target["name_lower"]:
+                if target["keyword_lower"] in tl:
+                    hit = max(hit, 36)
+                elif target["keyword_lower"] in sl:
+                    hit = max(hit, 22)
+            if hit > 0:
+                if hit > match_score:
+                    match_score = hit
+                    matched_id = target["instrument_id"]
+                label = target["name"] if target["asset_type"] == "stock" else (target["keyword"] or target["name"])
+                if label not in matched_names:
+                    matched_names.append(label)
+
+        pub = _normalize_time(raw.published_at, current)
+        recency = _recency_score(pub, current)
+        scope_bonus = 12 if any(s in user_markets for s in scopes) else 0
+        cat_bonus = {"policy": 16, "macro": 14, "sector": 12}.get(category, 8)
+        sent_bonus = 0 if sentiment == "neutral" else 6
+        impact_bonus = 10 if any(m in tl or m in sl for m in _PULSE_IMPACT) else 0
+        filler_penalty = -22 if any(m in tl for m in _PULSE_FILLER) else 0
+        kind_bonus = 6 if kind == "official" else (3 if kind == "media" else 2)
+        score = max(
+            0,
+            min(
+                100,
+                match_score
+                + scope_bonus
+                + cat_bonus
+                + sent_bonus
+                + impact_bonus
+                + filler_penalty
+                + recency
+                + kind_bonus,
+            ),
+        )
+
+        fp = _title_fp(raw.title)
+        pulse_key = raw.url or f"{raw.source}:{fp}"
+        pulse_id = f"pulse-{abs(hash(pulse_key)) % 10**10:x}"
+        candidates.append(
+            (
+                fp,
+                {
+                    "id": pulse_id,
+                    "title": raw.title,
+                    "summary": raw.summary or raw.title,
+                    "url": raw.url,
+                    "source": raw.source,
+                    "published_at": pub.isoformat() if pub else None,
+                    "sentiment": sentiment,
+                    "category": category,
+                    "kind": kind,
+                    "scope_tags": scopes,
+                    "matched_names": matched_names[:2],
+                    "matched_instrument_id": matched_id,
+                    "score": score,
+                },
+            )
+        )
+
+    candidates.sort(
+        key=lambda entry: (entry[1]["score"], entry[1]["published_at"] or ""),
+        reverse=True,
+    )
+
+    unique: list[tuple[str, dict]] = []
+    for fp, row in candidates:
+        if any(_near_duplicate(kept_fp, fp) for kept_fp, _ in unique):
+            continue
+        unique.append((fp, row))
+
+    matched_pool = [row for _, row in unique if row["matched_names"]]
+    market_pool = [row for _, row in unique if not row["matched_names"]]
+
+    picked: list[dict] = []
+    per_target: dict[str, int] = {}
+    overflow: list[dict] = []
+    for row in matched_pool:
+        if len(picked) >= limit:
+            break
+        primary = row["matched_names"][0]
+        count = per_target.get(primary, 0)
+        if count < 2:
+            picked.append(row)
+            per_target[primary] = count + 1
+        else:
+            overflow.append(row)
+    for row in market_pool:
+        if len(picked) >= limit:
+            break
+        picked.append(row)
+    for row in overflow:
+        if len(picked) >= limit:
+            break
+        picked.append(row)
+    return picked

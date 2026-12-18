@@ -1,6 +1,7 @@
 import type {
   AlertRule,
   InboxMessage,
+  MarketPulseItem,
   PortfolioSummary,
   Quote,
   RecognizedInstrument,
@@ -34,6 +35,7 @@ export type ModalState =
   | { type: 'alertForm'; rule?: AlertRule; presetInstrumentId?: number }
   | { type: 'channels' }
   | { type: 'message'; message: InboxMessage }
+  | { type: 'pulse'; item: MarketPulseItem }
   | { type: 'deleteMessages'; ids: number[] }
   | { type: 'instrument'; item: DetailInstrument }
   | { type: 'recognize'; items: RecognizedInstrument[] }

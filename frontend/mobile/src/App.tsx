@@ -44,6 +44,7 @@ export default function App() {
   const [refreshKey, setRefreshKey] = useState(0)
   const [alertTab, setAlertTab] = useState<AlertTab>('targets')
   const [aiPreset, setAiPreset] = useState<number | undefined>(undefined)
+  const [aiPresetPrompt, setAiPresetPrompt] = useState<string | undefined>(undefined)
   const modalBackRef = useRef<(() => void) | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
 
@@ -164,6 +165,7 @@ export default function App() {
     setStack([])
     setModal(null)
     setAiPreset(undefined)
+    setAiPresetPrompt(undefined)
   }, [])
 
   const push = useCallback((route: Route) => {
@@ -171,6 +173,7 @@ export default function App() {
   }, [])
 
   const consumeAiPreset = useCallback(() => setAiPreset(undefined), [])
+  const consumeAiPresetPrompt = useCallback(() => setAiPresetPrompt(undefined), [])
 
   const pop = useCallback(() => {
     setStack((current) => current.slice(0, -1))
@@ -344,7 +347,6 @@ export default function App() {
     page = (
       <Overview
         onOpenPortfolio={(id) => push({ view: 'portfolioDetail', id })}
-        onOpenMessages={openMessages}
         onOpenSettings={() => push({ view: 'settings' })}
       />
     )
@@ -373,6 +375,8 @@ export default function App() {
         onOpenSettings={() => push({ view: 'settings' })}
         presetInstrumentId={aiPreset}
         onPresetConsumed={consumeAiPreset}
+        presetPrompt={aiPresetPrompt}
+        onPresetPromptConsumed={consumeAiPresetPrompt}
       />
     )
   } else {
@@ -441,6 +445,19 @@ export default function App() {
                 setStack([])
                 setTab('ai')
                 setAiPreset(instrumentId)
+                setAiPresetPrompt(undefined)
+              }}
+              onAskAiPulse={(item) => {
+                setModal(null)
+                setStack([])
+                setTab('ai')
+                setAiPreset(item.matched_instrument_id ?? undefined)
+                setAiPresetPrompt(
+                  t('overview.pulseAskAiPrompt', {
+                    title: item.title,
+                    summary: item.summary,
+                  })
+                )
               }}
             />
           </div>

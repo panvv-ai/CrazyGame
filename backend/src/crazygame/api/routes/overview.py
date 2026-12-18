@@ -1,10 +1,18 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import select
 
 from src.crazygame.api.dependencies import get_session
-from src.crazygame.domain.models import Portfolio, PortfolioReport, WatchlistItem
+from src.crazygame.domain.models import (
+    Portfolio,
+    PortfolioReport,
+    PortfolioTrade,
+    WatchlistItem,
+)
+from src.crazygame.services.ai_news import rank_market_pulse
 from src.crazygame.services.portfolio_service import PortfolioService
 
 router = APIRouter()
@@ -157,3 +165,111 @@ def watchlist_movers(
         )
     rows.sort(key=lambda row: abs(row["change_pct"]), reverse=True)
     return {"items": rows[:limit]}
+
+
+@router.get("/overview/pulse")
+def overview_pulse(
+    request: Request,
+    limit: int = Query(default=5, ge=1, le=10),
+    refresh: int = Query(default=0),
+    db=Depends(get_session),
+):
+    del refresh  # Backend fetches live or degrades gracefully.
+    seen: set[int] = set()
+    targets: list[dict] = []
+
+    trades = db.scalars(select(PortfolioTrade)).all()
+    net_qty: dict[int, float] = {}
+    instruments_by_id = {}
+    for trade in trades:
+        delta = trade.quantity if trade.side == "buy" else -trade.quantity
+        net_qty[trade.instrument_id] = net_qty.get(trade.instrument_id, 0.0) + delta
+        instruments_by_id[trade.instrument_id] = trade.instrument
+    for inst_id, qty in net_qty.items():
+        if qty <= 1e-6 or inst_id in seen:
+            continue
+        inst = instruments_by_id.get(inst_id)
+        if inst is None:
+            continue
+        seen.add(inst_id)
+        targets.append(
+            {
+                "instrument_id": inst.id,
+                "symbol": inst.symbol,
+                "name": inst.name,
+                "market": inst.market,
+                "asset_type": inst.asset_type,
+            }
+        )
+
+    watch_items = db.scalars(
+        select(WatchlistItem).order_by(
+            WatchlistItem.sort_order.asc(), WatchlistItem.id.asc()
+        )
+    ).all()
+    for item in watch_items:
+        if item.instrument_id in seen or item.instrument is None:
+            continue
+        seen.add(item.instrument_id)
+        inst = item.instrument
+        targets.append(
+            {
+                "instrument_id": inst.id,
+                "symbol": inst.symbol,
+                "name": inst.name,
+                "market": inst.market,
+                "asset_type": inst.asset_type,
+            }
+        )
+
+    news_service = request.app.state.news_service
+    provider_config = news_service._provider_config()
+    as_of = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if not provider_config.get("enabled", True):
+        return {
+            "items": [],
+            "as_of": as_of,
+            "source": str(provider_config.get("provider") or "eastmoney"),
+            "freshness": "live",
+            "disabled": True,
+        }
+
+    raw_items = []
+    has_eastmoney = False
+    has_external = False
+    ok = False
+    try:
+        fast = news_service.fetch_fast_news(limit=40)
+        raw_items.extend(fast)
+        ok = True
+        if fast:
+            has_eastmoney = True
+    except Exception:
+        pass
+
+    provider = str(provider_config.get("provider") or "eastmoney")
+    api_key = str(provider_config.get("api_key") or "").strip()
+    if provider != "eastmoney" and api_key:
+        query_terms = [t["name"] for t in targets[:2]]
+        query = f"{' '.join(query_terms)} A股 港美股 市场热点 大事件 情绪".strip()
+        try:
+            external = news_service._fetch_external(query, provider, api_key)
+            raw_items.extend(external)
+            ok = True
+            if external:
+                has_external = True
+        except Exception:
+            pass
+
+    source = (
+        f"eastmoney+{provider}"
+        if has_eastmoney and has_external
+        else (provider if has_external else "eastmoney")
+    )
+    ranked = rank_market_pulse(raw_items, targets=targets, limit=limit)
+    return {
+        "items": ranked,
+        "as_of": as_of,
+        "source": source,
+        "freshness": "live" if ok and ranked else "stale",
+    }

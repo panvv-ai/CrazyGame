@@ -180,15 +180,20 @@ export function AI({
   onOpenSettings,
   presetInstrumentId,
   onPresetConsumed,
+  presetPrompt,
+  onPresetPromptConsumed,
 }: {
   onOpenSettings: () => void
   presetInstrumentId?: number
   onPresetConsumed?: () => void
+  presetPrompt?: string
+  onPresetPromptConsumed?: () => void
 }) {
   const { t } = useTranslation()
   const { refreshKey, bump, refreshUnread, notify } = useMobile()
   const presetRef = useRef(presetInstrumentId)
   presetRef.current = presetInstrumentId
+  const consumedPromptRef = useRef<string | null>(null)
   const [configured, setConfigured] = useState<boolean | null>(null)
   const [portfolios, setPortfolios] = useState<PortfolioSummary[]>([])
   const [instruments, setInstruments] = useState<WatchlistItem[]>([])
@@ -283,6 +288,21 @@ export function AI({
     const thread = threadRef.current
     if (thread) thread.scrollTop = thread.scrollHeight
   }, [bubbles, stageText])
+
+  useEffect(() => {
+    if (!presetPrompt || configured === null || busy) return
+    if (consumedPromptRef.current === presetPrompt) return
+    consumedPromptRef.current = presetPrompt
+    onPresetPromptConsumed?.()
+    if (configured && context) {
+      stopGeneration(true)
+      setSessionId(undefined)
+      setBubbles([])
+      void send(presetPrompt)
+    } else {
+      setDraft(presetPrompt)
+    }
+  }, [presetPrompt, configured, context, busy, onPresetPromptConsumed])
 
   useEffect(() => {
     return () => {

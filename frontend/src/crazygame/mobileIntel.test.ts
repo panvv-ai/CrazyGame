@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 
 import {
   classifyIntelKind,
+  classifyPulseCategory,
+  classifyPulseSentiment,
   extractSearchKeyword,
+  fetchMarketPulse,
   fetchPortfolioIntel,
   parseBochaResults,
   parseEastmoneyAnnouncements,
@@ -10,6 +13,7 @@ import {
   parseEastmoneyNewsJsonp,
   parseTavilyResults,
   rankHoldingIntel,
+  rankMarketPulse,
   type MobileIntelItem,
 } from './mobileIntel'
 
@@ -220,5 +224,268 @@ describe('mobileIntel helpers', () => {
     expect(bundle.by_holding['515070']?.length).toBeGreaterThanOrEqual(1)
     expect(bundle.items.some((item) => item.kind === 'rumor')).toBe(true)
     expect(calls.some((call) => call.includes('api.bocha.cn'))).toBe(true)
+  })
+
+  it('classifies market pulse sentiment and category deterministically', () => {
+    expect(
+      classifyPulseSentiment('央行宣布降准释放长期流动性，A股科技板块大涨', '市场情绪回暖')
+    ).toBe('bullish')
+    expect(
+      classifyPulseSentiment('美联储释放鹰派信号引发美股跳水，芯片板块下挫', '避险情绪升温')
+    ).toBe('bearish')
+    expect(
+      classifyPulseSentiment('国家统计局将于明日公布月度经济数据', '市场静待数据披露')
+    ).toBe('neutral')
+
+    expect(
+      classifyPulseCategory('央行宣布降准降息支持实体经济', '', 'official')
+    ).toBe('policy')
+    expect(
+      classifyPulseCategory('美国非农就业与CPI数据引发美元原油波动', '', 'media')
+    ).toBe('macro')
+    expect(
+      classifyPulseCategory('人工智能与半导体算力板块午后异动拉升', '', 'media')
+    ).toBe('sector')
+    expect(
+      classifyPulseCategory('网传算力芯片大单落地', '市场小作文发酵', 'rumor')
+    ).toBe('rumor')
+  })
+
+  it('prioritizes watchlist/portfolio matches and backfills up to Top 5 with market events', () => {
+    const now = Date.parse('2026-12-18T08:00:00Z')
+    const raw: MobileIntelItem[] = [
+      {
+        title: '央行宣布降准0.25个百分点，释放流动性万亿元',
+        summary: '宏观政策发力，提振市场风险偏好。',
+        url: 'https://em.test/macro-1',
+        source: '财联社',
+        published_at: '2026-12-18T07:45:00Z',
+        kind: 'official',
+      },
+      {
+        title: '人工智能算力招标超预期，多只AI芯片股涨停',
+        summary: '国产算力产业链景气度持续攀升。',
+        url: 'https://em.test/ai-1',
+        source: '东财7x24快讯',
+        published_at: '2026-12-18T07:10:00Z',
+        kind: 'media',
+      },
+      {
+        title: '人工智能算力招标超预期，多只AI芯片股涨停！',
+        summary: '重复快讯标题应被去重。',
+        url: 'https://em.test/ai-1-dup',
+        source: '东财7x24快讯',
+        published_at: '2026-12-18T07:05:00Z',
+        kind: 'media',
+      },
+      {
+        title: '腾讯控股宣布加大回购力度，港股科技指数走强',
+        summary: '南向资金连续净流入恒生科技板块。',
+        url: 'https://em.test/hk-1',
+        source: '东财7x24快讯',
+        published_at: '2026-12-18T06:50:00Z',
+        kind: 'official',
+      },
+      {
+        title: '国际黄金期货突破新高，避险买盘涌入原油与贵金属',
+        summary: '地缘局势与美债收益率波动推升黄金。',
+        url: 'https://em.test/macro-2',
+        source: '东财7x24快讯',
+        published_at: '2026-12-18T06:20:00Z',
+        kind: 'media',
+      },
+      {
+        title: '美联储议息纪要放鹰，纳斯达克科技股承压下挫',
+        summary: '市场重新定价年内降息节奏。',
+        url: 'https://em.test/us-1',
+        source: '东财7x24快讯',
+        published_at: '2026-12-18T05:30:00Z',
+        kind: 'official',
+      },
+      {
+        title: '新能源锂电上游碳酸锂价格企稳反弹',
+        summary: '行业排产环比改善。',
+        url: 'https://em.test/sector-2',
+        source: '东财7x24快讯',
+        published_at: '2026-12-18T05:00:00Z',
+        kind: 'media',
+      },
+      {
+        title: '旧闻：上周A股成交额回顾',
+        summary: '超过72小时应过滤。',
+        url: 'https://em.test/stale',
+        source: '东财7x24快讯',
+        published_at: '2026-12-10T05:00:00Z',
+        kind: 'media',
+      },
+    ]
+
+    const top5 = rankMarketPulse(raw, {
+      targets: [
+        {
+          instrument_id: 11,
+          symbol: '515070',
+          name: '人工智能ETF华夏',
+          market: 'CN',
+          asset_type: 'listed_etf',
+        },
+        {
+          instrument_id: 12,
+          symbol: '00700',
+          name: '腾讯控股',
+          market: 'HK',
+          asset_type: 'stock',
+        },
+      ],
+      nowMs: now,
+      limit: 5,
+    })
+
+    expect(top5).toHaveLength(5)
+    // User-matched items (AI ETF + Tencent) should be ranked first
+    expect(top5[0].matched_names.length).toBeGreaterThan(0)
+    expect(top5[1].matched_names.length).toBeGreaterThan(0)
+    const matchedIds = top5.slice(0, 2).map((item) => item.matched_instrument_id)
+    expect(matchedIds).toContain(11)
+    expect(matchedIds).toContain(12)
+    // Remaining 3 slots backfilled with market-wide events, excluding stale and near-duplicates
+    expect(top5.some((item) => item.url.includes('stale'))).toBe(false)
+    expect(top5.filter((item) => item.title.includes('算力招标超预期'))).toHaveLength(1)
+    expect(top5.slice(2).every((item) => item.matched_names.length === 0)).toBe(true)
+  })
+
+  it('fetches free market pulse Top 5 with provenance metadata and fails open', async () => {
+    const http = async (_method: string, url: string) => {
+      if (url.includes('getFastNewsList')) {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            data: {
+              fastNewsList: [
+                {
+                  title: '央行降准利好落地，A股成交放量拉升',
+                  digest: '流动性改善提振情绪。',
+                  showTime: '2026-12-18 14:30:00',
+                  code: 'p1',
+                },
+                {
+                  title: '美联储暗示放缓降息，美股纳指跳水',
+                  digest: '美债收益率走高。',
+                  showTime: '2026-12-18 14:10:00',
+                  code: 'p2',
+                },
+              ],
+            },
+          }),
+        }
+      }
+      if (url.includes('search-api-web.eastmoney.com')) {
+        return {
+          status: 200,
+          body: 'crazygame({"result":{"cmsArticleWebOld":[{"title":"贵州茅台回购进展披露，白酒板块走强","content":"业绩稳健","url":"https://em.test/mt","mediaName":"证券时报","date":"2026-12-18 13:50:00"}]}})',
+        }
+      }
+      return { status: 500, body: '' }
+    }
+
+    const payload = await fetchMarketPulse({
+      targets: [
+        {
+          instrument_id: 1,
+          symbol: '600519',
+          name: '贵州茅台',
+          market: 'CN',
+          asset_type: 'stock',
+        },
+      ],
+      nowMs: Date.parse('2026-12-18T07:00:00Z'),
+      limit: 5,
+      http,
+    })
+
+    expect(payload.freshness).toBe('live')
+    expect(payload.as_of).toBeTruthy()
+    expect(payload.source).toBeTruthy()
+    expect(payload.items).toHaveLength(3)
+    expect(payload.items[0].matched_instrument_id).toBe(1)
+    expect(payload.items[0].sentiment).toBe('bullish')
+  })
+
+  it('unifies market pulse with configured news settings (Bocha/Tavily and disabled toggle)', async () => {
+    const calls: string[] = []
+    const http = async (method: string, url: string) => {
+      calls.push(`${method} ${url}`)
+      if (url.includes('getFastNewsList')) {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            data: {
+              fastNewsList: [
+                {
+                  title: '央行宣布降准释放流动性',
+                  digest: '提振风险偏好',
+                  showTime: '2026-12-18 14:20:00',
+                  code: 'f1',
+                },
+              ],
+            },
+          }),
+        }
+      }
+      if (url.includes('api.bocha.cn')) {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            data: {
+              webPages: {
+                value: [
+                  {
+                    name: '小作文传闻算力龙头拿到海外大单，板块大涨',
+                    summary: '市场情绪明显升温',
+                    url: 'https://bocha.test/hot-1',
+                    siteName: '博查财经',
+                    datePublished: '2026-12-18T14:15:00+08:00',
+                  },
+                ],
+              },
+            },
+          }),
+        }
+      }
+      return { status: 200, body: '{}' }
+    }
+
+    const enhanced = await fetchMarketPulse({
+      targets: [],
+      newsSettings: {
+        enabled: true,
+        provider: 'bocha',
+        api_key: 'bocha-key',
+      },
+      nowMs: Date.parse('2026-12-18T07:00:00Z'),
+      limit: 5,
+      http,
+    })
+
+    expect(calls.some((call) => call.includes('api.bocha.cn'))).toBe(true)
+    expect(enhanced.source).toBe('eastmoney+bocha')
+    expect(enhanced.items.some((item) => item.source === '博查财经')).toBe(true)
+
+    const disabledCalls: string[] = []
+    const disabled = await fetchMarketPulse({
+      targets: [],
+      newsSettings: {
+        enabled: false,
+        provider: 'bocha',
+        api_key: 'bocha-key',
+      },
+      http: async (method, url) => {
+        disabledCalls.push(`${method} ${url}`)
+        return { status: 200, body: '{}' }
+      },
+    })
+    expect(disabled.disabled).toBe(true)
+    expect(disabled.items).toHaveLength(0)
+    expect(disabledCalls).toHaveLength(0)
   })
 })
