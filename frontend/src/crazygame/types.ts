@@ -294,6 +294,7 @@ export interface PortfolioTrade {
   instrument_id: number
   name: string
   symbol: string
+  asset_type?: AssetType
   side: 'buy' | 'sell'
   trade_date: string
   input_mode: 'amount' | 'shares'

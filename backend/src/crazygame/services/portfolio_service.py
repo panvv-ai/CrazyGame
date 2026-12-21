@@ -8,6 +8,8 @@ from sqlalchemy import func, select
 
 from src.crazygame.domain.models import Instrument, Portfolio, PortfolioTrade
 from src.crazygame.domain.portfolios import (
+    AMOUNT_CENT_TOLERANCE,
+    QTY_EPSILON,
     Trade,
     assert_single_scope,
     cash_balance,
@@ -68,6 +70,7 @@ class PortfolioService:
             quantity=row.quantity,
             amount=row.amount or 0.0,
             price=row.price,
+            trade_id=row.id or 0,
         )
 
     def price_for(self, instrument: Instrument, trade_date: date) -> tuple[float, date]:
@@ -276,7 +279,7 @@ class PortfolioService:
             self.trade_dict(row) for row in sorted(
                 rows, key=lambda row: (row.trade_date, row.id), reverse=True
             )
-        ][:50]
+        ]
         return payload
 
     def series(self, db, portfolio: Portfolio, days: int) -> list[dict]:
@@ -296,6 +299,7 @@ class PortfolioService:
             "instrument_id": row.instrument_id,
             "name": row.instrument.name,
             "symbol": row.instrument.symbol,
+            "asset_type": row.instrument.asset_type,
             "side": row.side,
             "trade_date": row.trade_date,
             "input_mode": row.input_mode,
@@ -368,6 +372,8 @@ class PortfolioService:
         amount: float | None,
         quantity: float | None,
         note: str,
+        price_override: float | None = None,
+        close_position: bool = False,
     ) -> dict:
         instrument = db.get(Instrument, instrument_id)
         if instrument is None:
@@ -389,19 +395,58 @@ class PortfolioService:
         except ValueError as error:
             raise PortfolioError("invalid_trade_date") from error
 
-        price, priced_at = self.price_for(instrument, moment)
+        if price_override is not None:
+            if price_override <= 0:
+                raise PortfolioError("invalid_trade_price")
+            price = float(price_override)
+            priced_at = moment
+        else:
+            price, priced_at = self.price_for(instrument, moment)
 
-        if input_mode == "amount":
+        existing_rows = self.trade_rows(db, portfolio.id)
+        ledger = [self._to_trade(row) for row in existing_rows]
+
+        available_qty = 0.0
+        if side == "sell":
+            prior = [item for item in ledger if item.trade_date <= moment]
+            prior_positions = positions_from_trades(prior)
+            prior_pos = prior_positions.get(instrument_id)
+            available_qty = prior_pos.quantity if prior_pos else 0.0
+
+        is_close = bool(close_position) and side == "sell"
+        if is_close:
+            if available_qty <= QTY_EPSILON:
+                raise PortfolioError("insufficient_position")
+            resolved_quantity = available_qty
+            resolved_amount = round(resolved_quantity * price, 2)
+        elif input_mode == "amount":
             if not amount or amount <= 0:
                 raise PortfolioError("amount_required")
-            resolved_quantity = amount / price
-            resolved_amount = float(amount)
+            resolved_amount = round(float(amount), 2)
+            if side == "sell" and available_qty > QTY_EPSILON:
+                full_value_cents = round(available_qty * price, 2)
+                if abs(resolved_amount - full_value_cents) <= AMOUNT_CENT_TOLERANCE:
+                    resolved_quantity = available_qty
+                    resolved_amount = full_value_cents
+                else:
+                    resolved_quantity = round(resolved_amount / price, 6)
+            else:
+                resolved_quantity = round(resolved_amount / price, 6)
         else:
             if not quantity or quantity <= 0:
                 raise PortfolioError("quantity_required")
-            resolved_quantity = float(quantity)
-            resolved_amount = resolved_quantity * price
+            qty_val = float(quantity)
+            if (
+                side == "sell"
+                and available_qty > QTY_EPSILON
+                and abs(qty_val - available_qty) <= QTY_EPSILON
+            ):
+                resolved_quantity = available_qty
+            else:
+                resolved_quantity = round(qty_val, 6)
+            resolved_amount = round(resolved_quantity * price, 2)
 
+        candidate_id = max((row.id or 0 for row in existing_rows), default=0) + 1
         candidate = Trade(
             instrument_id=instrument_id,
             side=side,
@@ -409,8 +454,8 @@ class PortfolioService:
             quantity=resolved_quantity,
             amount=resolved_amount,
             price=price,
+            trade_id=candidate_id,
         )
-        ledger = [self._to_trade(row) for row in self.trade_rows(db, portfolio.id)]
         try:
             positions_from_trades([*ledger, candidate])
         except ValueError as error:
@@ -432,6 +477,31 @@ class PortfolioService:
         db.refresh(row)
         row.instrument = instrument
         return self.trade_dict(row, priced_at=priced_at.isoformat())
+
+    def rollback_trade(self, db, portfolio: Portfolio, trade_id: int) -> dict:
+        """原子回滚指定流水及其之后的全部流水，确保账本成本与现金严格一致。"""
+        ordered = self.trade_rows(db, portfolio.id)
+        target_index = next(
+            (idx for idx, item in enumerate(ordered) if item.id == trade_id),
+            None,
+        )
+        if target_index is None:
+            raise PortfolioError("trade_not_found")
+        to_remove = ordered[target_index:]
+        remaining = ordered[:target_index]
+        try:
+            positions_from_trades([self._to_trade(item) for item in remaining])
+        except ValueError as error:
+            raise PortfolioError("invalid_ledger") from error
+        removed_ids = [item.id for item in to_remove]
+        for item in to_remove:
+            db.delete(item)
+        db.commit()
+        return {
+            "ok": True,
+            "rolled_back_count": len(removed_ids),
+            "rolled_back_ids": removed_ids,
+        }
 
     def delete_trade(self, db, portfolio: Portfolio, trade_id: int) -> None:
         """删除一笔流水；删除后账本不成立时整体回滚，不留半截数据。"""

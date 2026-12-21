@@ -52,6 +52,9 @@ export function singlePortfolioScope(
   return [...scopes][0]
 }
 
+export const QTY_EPSILON = 1e-6
+export const AMOUNT_CENT_TOLERANCE = 0.005
+
 export function averageCost(position: PositionState): number {
   return position.quantity > 0 ? position.cost_basis / position.quantity : 0
 }
@@ -76,16 +79,19 @@ export function positionsFromTrades(
       position.quantity += trade.quantity
       position.cost_basis += trade.amount
     } else if (trade.side === 'sell') {
-      if (trade.quantity > position.quantity + 1e-9) {
+      if (trade.quantity > position.quantity + QTY_EPSILON) {
         throw new Error('insufficient_position')
       }
-      const average = averageCost(position)
-      position.quantity -= trade.quantity
-      position.cost_basis -= average * trade.quantity
-      position.realized += (trade.price - average) * trade.quantity
-      if (Math.abs(position.quantity) < 1e-9) {
+      const remaining = position.quantity - trade.quantity
+      if (remaining <= QTY_EPSILON) {
+        position.realized += trade.amount - position.cost_basis
         position.quantity = 0
         position.cost_basis = 0
+      } else {
+        const costSold = position.cost_basis * (trade.quantity / position.quantity)
+        position.quantity = remaining
+        position.cost_basis -= costSold
+        position.realized += trade.amount - costSold
       }
     } else {
       throw new Error('unsupported_trade_side')
@@ -97,12 +103,13 @@ export function positionsFromTrades(
 
 export function cashBalance(trades: TradeLike[], capital: number | null): number {
   if (capital === null || capital === undefined) return 0
-  let cash = capital
+  let cents = Math.round(capital * 100)
   for (const trade of trades) {
-    if (trade.side === 'buy') cash -= trade.amount
-    if (trade.side === 'sell') cash += trade.amount
+    const tradeCents = Math.round(trade.amount * 100)
+    if (trade.side === 'buy') cents -= tradeCents
+    if (trade.side === 'sell') cents += tradeCents
   }
-  return cash
+  return cents / 100
 }
 
 export function priceAt(

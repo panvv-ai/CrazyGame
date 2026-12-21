@@ -37,6 +37,10 @@ def assert_single_scope(instruments: Iterable[ScopedInstrument]) -> str:
     return scopes.pop()
 
 
+QTY_EPSILON = 1e-6
+AMOUNT_CENT_TOLERANCE = 0.005
+
+
 @dataclass(frozen=True)
 class Trade:
     """一笔调仓流水；数量、金额与成交价在落库前已确定。"""
@@ -47,6 +51,7 @@ class Trade:
     quantity: float
     amount: float
     price: float
+    trade_id: int = 0
 
 
 @dataclass
@@ -78,7 +83,7 @@ def positions_from_trades(trades: Sequence[Trade]) -> dict[int, Position]:
     卖出数量超过当前持有量时抛 ``ValueError``，任何路径都不允许产生负持仓。
     """
     positions: dict[int, Position] = {}
-    for trade in sorted(trades, key=lambda item: item.trade_date):
+    for trade in sorted(trades, key=lambda item: (item.trade_date, item.trade_id)):
         position = positions.setdefault(
             trade.instrument_id,
             Position(instrument_id=trade.instrument_id),
@@ -89,15 +94,18 @@ def positions_from_trades(trades: Sequence[Trade]) -> dict[int, Position]:
             continue
         if trade.side != "sell":
             raise ValueError(f"unsupported trade side: {trade.side}")
-        if trade.quantity > position.quantity + 1e-9:
+        if trade.quantity > position.quantity + QTY_EPSILON:
             raise ValueError(f"insufficient position: {trade.instrument_id}")
-        average = position.average_cost
-        position.quantity -= trade.quantity
-        position.cost_basis -= average * trade.quantity
-        position.realized += (trade.price - average) * trade.quantity
-        if abs(position.quantity) < 1e-9:
+        remaining = position.quantity - trade.quantity
+        if remaining <= QTY_EPSILON:
+            position.realized += trade.amount - position.cost_basis
             position.quantity = 0.0
             position.cost_basis = 0.0
+        else:
+            cost_sold = position.cost_basis * (trade.quantity / position.quantity)
+            position.quantity = remaining
+            position.cost_basis -= cost_sold
+            position.realized += trade.amount - cost_sold
     return positions
 
 
@@ -105,13 +113,14 @@ def cash_balance(trades: Sequence[Trade], capital: float | None) -> float:
     """剩余现金；未设置本金时不计算现金，恒为 0。"""
     if capital is None:
         return 0.0
-    cash = float(capital)
+    cents = round(float(capital) * 100)
     for trade in trades:
+        trade_cents = round(float(trade.amount) * 100)
         if trade.side == "buy":
-            cash -= trade.amount
+            cents -= trade_cents
         elif trade.side == "sell":
-            cash += trade.amount
-    return cash
+            cents += trade_cents
+    return cents / 100.0
 
 
 def _price_at(history: dict[date, float], day: date) -> float | None:

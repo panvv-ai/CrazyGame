@@ -2,6 +2,9 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   ArrowLeftRight,
+  ChevronDown,
+  ChevronUp,
+  RotateCcw,
   SlidersHorizontal,
   MoreHorizontal,
 } from 'lucide-react'
@@ -12,16 +15,20 @@ import {
   changeClass,
   formatMoney,
   formatPercent,
+  formatQuantity,
+  formatUnitPrice,
   SCOPE_LABELS,
   type Language,
 } from '../../../src/crazygame/lib'
 import type {
   PortfolioDetail as PortfolioDetailData,
   PortfolioReport,
+  PortfolioTrade,
 } from '../../../src/crazygame/types'
 import {
   ChartAxis,
   Chip,
+  ConfirmDialog,
   LineChart,
   MarketTag,
   PageHeader,
@@ -29,6 +36,8 @@ import {
   Switch,
 } from '../components/ui'
 import { useMobile } from '../context'
+
+const DEFAULT_VISIBLE_TRADES = 8
 
 export function PortfolioDetail({
   portfolioId,
@@ -46,14 +55,32 @@ export function PortfolioDetail({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [expanded, setExpanded] = useState(false)
+  const [tradesExpanded, setTradesExpanded] = useState(false)
   const [retryingReport, setRetryingReport] = useState(false)
   const [tradeSide, setTradeSide] = useState<'all' | 'buy' | 'sell'>('all')
   const [tradeInstrument, setTradeInstrument] = useState<'all' | number>('all')
+  const [rollbackTarget, setRollbackTarget] = useState<PortfolioTrade | null>(null)
+  const [rollingBack, setRollingBack] = useState(false)
 
   useEffect(() => {
     setTradeSide('all')
     setTradeInstrument('all')
+    setTradesExpanded(false)
   }, [portfolioId])
+
+  useEffect(() => {
+    setTradesExpanded(false)
+  }, [tradeSide, tradeInstrument])
+
+  useEffect(() => {
+    if (!rollbackTarget) return
+    const onBack = (event: Event) => {
+      event.preventDefault()
+      if (!rollingBack) setRollbackTarget(null)
+    }
+    window.addEventListener('crazygame:back', onBack)
+    return () => window.removeEventListener('crazygame:back', onBack)
+  }, [rollbackTarget, rollingBack])
 
   useEffect(() => {
     let active = true
@@ -135,6 +162,54 @@ export function PortfolioDetail({
       (tradeSide === 'all' || trade.side === tradeSide) &&
       (tradeInstrument === 'all' || trade.instrument_id === tradeInstrument)
   )
+  const hasMoreTrades = filteredTrades.length > DEFAULT_VISIBLE_TRADES
+  const visibleTrades = tradesExpanded
+    ? filteredTrades
+    : filteredTrades.slice(0, DEFAULT_VISIBLE_TRADES)
+
+  const affectedRollbackTrades = useMemo(() => {
+    if (!rollbackTarget) return []
+    const index = sortedTrades.findIndex((item) => item.id === rollbackTarget.id)
+    if (index < 0) return [rollbackTarget]
+    return sortedTrades.slice(0, index + 1)
+  }, [rollbackTarget, sortedTrades])
+
+  const assetTypeByInstrumentId = useMemo(() => {
+    const map = new Map<number, string>()
+    for (const position of detail?.positions ?? []) {
+      map.set(position.instrument_id, position.asset_type)
+    }
+    return map
+  }, [detail])
+
+  function tradeAssetType(trade: PortfolioTrade) {
+    if (trade.asset_type) return trade.asset_type
+    const held = assetTypeByInstrumentId.get(trade.instrument_id)
+    if (held) return held
+    if (detail?.scope === 'fund_open_end') return 'open_end_fund'
+    return undefined
+  }
+
+  function tradeUnit(trade: PortfolioTrade) {
+    return tradeAssetType(trade) === 'open_end_fund'
+      ? t('portfolios.unitFund')
+      : t('portfolios.unitStock')
+  }
+
+  async function confirmRollback() {
+    if (!detail || !rollbackTarget || rollingBack) return
+    setRollingBack(true)
+    try {
+      const result = await api.rollbackTrade(detail.id, rollbackTarget.id)
+      setRollbackTarget(null)
+      bump()
+      notify(t('portfolios.rollbackDone', { count: result.rolled_back_count }))
+    } catch (reason) {
+      notify(reason instanceof Error ? reason.message : t('common.unknownError'))
+    } finally {
+      setRollingBack(false)
+    }
+  }
 
   return (
     <>
@@ -278,8 +353,9 @@ export function PortfolioDetail({
                       <div className="position-meta">
                         <span>{position.symbol}</span>
                         <span>
-                          {position.quantity.toFixed(2)} × {position.average_cost.toFixed(2)} →{' '}
-                          {position.current_price?.toFixed(2) ?? '--'}
+                          {formatQuantity(position.quantity, 4)} ×{' '}
+                          {formatUnitPrice(position.average_cost, position.asset_type)} →{' '}
+                          {formatUnitPrice(position.current_price, position.asset_type)}
                         </span>
                         <span
                           className={`pnl ${changeClass(position.unrealized_pnl)}`}
@@ -347,21 +423,66 @@ export function PortfolioDetail({
                     ) : null}
                   </div>
                   <div className="card trade-history">
-                    {filteredTrades.length ? (
-                      filteredTrades.map((trade) => (
-                        <div className="trade-row" key={trade.id}>
-                          <span className="d">{trade.trade_date}</span>
-                          <span className={`side ${trade.side}`}>
-                            {trade.side === 'buy'
-                              ? t('portfolios.buy')
-                              : t('portfolios.sell')}
-                          </span>
-                          <span className="name">{trade.name}</span>
-                          <span className="amt">
-                            {formatMoney(trade.amount, detail.currency, language)}
-                          </span>
-                        </div>
-                      ))
+                    {visibleTrades.length ? (
+                      <>
+                        {visibleTrades.map((trade) => {
+                          const assetType = tradeAssetType(trade)
+                          return (
+                            <div className="trade-row" key={trade.id}>
+                              <div className="trade-row-main">
+                                <span className="d">{trade.trade_date}</span>
+                                <span className={`side ${trade.side}`}>
+                                  {trade.side === 'buy'
+                                    ? t('portfolios.buy')
+                                    : t('portfolios.sell')}
+                                </span>
+                                <span className="name">{trade.name}</span>
+                                <span className="amt">
+                                  {formatMoney(trade.amount, detail.currency, language)}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="trade-rollback-btn"
+                                  aria-label={`${t('portfolios.rollback')} ${trade.name} ${trade.trade_date}`}
+                                  onClick={() => setRollbackTarget(trade)}
+                                >
+                                  <RotateCcw size={12} />
+                                </button>
+                              </div>
+                              <div className="trade-row-sub">
+                                {t('portfolios.tradeDetailMeta', {
+                                  qty: formatQuantity(trade.quantity, 4),
+                                  unit: tradeUnit(trade),
+                                  price: formatUnitPrice(trade.price, assetType),
+                                })}
+                              </div>
+                            </div>
+                          )
+                        })}
+                        {hasMoreTrades ? (
+                          <button
+                            type="button"
+                            className="trade-history-toggle"
+                            onClick={() => setTradesExpanded((value) => !value)}
+                          >
+                            {tradesExpanded ? (
+                              <>
+                                <ChevronUp size={14} />
+                                {t('portfolios.collapseTrades', {
+                                  count: DEFAULT_VISIBLE_TRADES,
+                                })}
+                              </>
+                            ) : (
+                              <>
+                                <ChevronDown size={14} />
+                                {t('portfolios.expandTrades', {
+                                  count: filteredTrades.length,
+                                })}
+                              </>
+                            )}
+                          </button>
+                        ) : null}
+                      </>
                     ) : (
                       <p className="loading-line">{t('mobile.noMatchingTrades')}</p>
                     )}
@@ -421,6 +542,63 @@ export function PortfolioDetail({
           </>
         ) : null}
       </div>
+
+      {rollbackTarget && detail ? (
+        <ConfirmDialog
+          title={
+            affectedRollbackTrades.length > 1
+              ? t('portfolios.rollbackCascadeTitle')
+              : t('portfolios.rollbackSingleTitle')
+          }
+          body={
+            affectedRollbackTrades.length > 1
+              ? t('portfolios.rollbackCascadeBody', {
+                  count: affectedRollbackTrades.length,
+                })
+              : t('portfolios.rollbackSingleBody', {
+                  date: rollbackTarget.trade_date,
+                  side:
+                    rollbackTarget.side === 'buy'
+                      ? t('portfolios.buy')
+                      : t('portfolios.sell'),
+                  name: rollbackTarget.name,
+                })
+          }
+          details={
+            affectedRollbackTrades.length > 1 ? (
+              <div className="rollback-preview-list">
+                {affectedRollbackTrades.map((item) => (
+                  <div className="rollback-preview-row" key={item.id}>
+                    <span className="d">{item.trade_date}</span>
+                    <span className={`side ${item.side}`}>
+                      {item.side === 'buy'
+                        ? t('portfolios.buy')
+                        : t('portfolios.sell')}
+                    </span>
+                    <span className="name">{item.name}</span>
+                    <span className="amt">
+                      {formatMoney(item.amount, detail.currency, language)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : null
+          }
+          confirmLabel={
+            affectedRollbackTrades.length > 1
+              ? t('portfolios.rollbackCascadeConfirm', {
+                  count: affectedRollbackTrades.length,
+                })
+              : t('portfolios.rollbackConfirm')
+          }
+          onClose={() => {
+            if (!rollingBack) setRollbackTarget(null)
+          }}
+          onConfirm={() => void confirmRollback()}
+          danger
+          busy={rollingBack}
+        />
+      ) : null}
     </>
   )
 }

@@ -151,4 +151,43 @@ describe('mobile portfolio domain', () => {
     expect(payload.members[0].change_pct).toBe(9.09)
     expect(payload.fund_freshness).toBe('official_nav')
   })
+
+  it('reconciles cash and realized pnl to the cent on fractional ETF full liquidation', () => {
+    // 20000 capital, buy 3500 @ 1.094 -> 3199.268739 shares, multiple sells then full close @ 0.881
+    const qtyBuy = 3199.268739
+    const remQty = 199.268739
+    const closeAmt = Math.round(remQty * 0.881 * 100) / 100 // 175.56
+    const trades: TradeLike[] = [
+      trade({ id: 1, side: 'buy', trade_date: '2026-12-01', quantity: qtyBuy, amount: 3500, price: 1.094 }),
+      trade({ id: 2, side: 'sell', trade_date: '2026-12-16', quantity: 1000, amount: 885, price: 0.885 }),
+      trade({ id: 3, side: 'sell', trade_date: '2026-12-21', quantity: 800, amount: 708.8, price: 0.886 }),
+      trade({ id: 4, side: 'sell', trade_date: '2026-12-21', quantity: 1200, amount: 1066.8, price: 0.889 }),
+      trade({ id: 5, side: 'sell', trade_date: '2026-12-21', quantity: remQty, amount: closeAmt, price: 0.881 }),
+    ]
+    const positions = positionsFromTrades(trades)
+    const pos = positions.get(1)
+    expect(pos?.quantity).toBe(0)
+    expect(pos?.cost_basis).toBe(0)
+
+    const metrics = computeMetrics(trades, new Map([[1, quote({ current_price: 0.881, previous_close: 0.885 })]]), 20000)
+    expect(metrics.position_count).toBe(0)
+    expect(metrics.market_value).toBe(0)
+    // Cash = 20000 - 3500 + 885 + 708.8 + 1066.8 + 175.56 = 19336.16
+    expect(metrics.cash).toBe(19336.16)
+    expect(metrics.total_value).toBe(19336.16)
+    // Fundamental accounting identity: total_value - capital === total_pnl === realized_pnl
+    expect(metrics.realized_pnl).toBe(-663.84)
+    expect(metrics.total_pnl).toBe(-663.84)
+  })
+
+  it('clears dust within 1e-6 quantity tolerance without leaving ghost holdings', () => {
+    const trades: TradeLike[] = [
+      trade({ id: 1, side: 'buy', trade_date: '2026-12-01', quantity: 199.1100004, amount: 209.07, price: 1.05 }),
+      trade({ id: 2, side: 'sell', trade_date: '2026-12-21', quantity: 199.11, amount: 175.42, price: 0.881 }),
+    ]
+    const positions = positionsFromTrades(trades)
+    expect(positions.get(1)?.quantity).toBe(0)
+    expect(positions.get(1)?.cost_basis).toBe(0)
+    expect(positions.get(1)?.realized).toBeCloseTo(175.42 - 209.07, 6)
+  })
 })

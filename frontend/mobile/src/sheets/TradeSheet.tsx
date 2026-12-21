@@ -5,9 +5,15 @@ import { Check, ChevronDown, Search, X } from 'lucide-react'
 import { api } from '../../../src/crazygame/api'
 import {
   formatMoney,
+  formatQuantity,
+  formatUnitPrice,
   type Language,
 } from '../../../src/crazygame/lib'
-import { portfolioScopeOf } from '../../../src/crazygame/mobilePortfolio'
+import {
+  AMOUNT_CENT_TOLERANCE,
+  QTY_EPSILON,
+  portfolioScopeOf,
+} from '../../../src/crazygame/mobilePortfolio'
 import type {
   Instrument,
   PortfolioDetail,
@@ -43,6 +49,24 @@ interface StagedTrade {
   price: number | null
   unitPrice: string
   date: string
+  closePosition: boolean
+}
+
+function instrumentKey(item: { market: string; symbol: string }) {
+  return `${item.market}:${item.symbol}`
+}
+
+function priceAtDate(
+  points: Array<{ date: string; value: number }>,
+  targetDate: string
+): number | null {
+  const usable = points.filter((p) => Number.isFinite(p.value) && p.value > 0)
+  if (!usable.length) return null
+  const exact = usable.find((p) => p.date === targetDate)
+  if (exact) return exact.value
+  const earlier = usable.filter((p) => p.date <= targetDate)
+  if (earlier.length) return earlier[earlier.length - 1].value
+  return usable[0].value
 }
 
 function localDate(date = new Date()) {
@@ -83,8 +107,9 @@ export function TradeSheet({
   const [amount, setAmount] = useState('')
   const [shares, setShares] = useState('')
   const [date, setDate] = useState(today())
-  const [price, setPrice] = useState<number | null>(null)
+  const [seriesPoints, setSeriesPoints] = useState<Array<{ date: string; value: number }>>([])
   const [unitPrice, setUnitPrice] = useState('')
+  const [closePosition, setClosePosition] = useState(false)
   const [staged, setStaged] = useState<StagedTrade[]>([])
   const [pickerOpen, setPickerOpen] = useState(false)
   const [pickerQuery, setPickerQuery] = useState('')
@@ -233,6 +258,58 @@ export function TradeSheet({
       ? t('portfolios.unitFund')
       : t('portfolios.unitStock')
 
+  const price = useMemo(
+    () => priceAtDate(seriesPoints, date),
+    [seriesPoints, date]
+  )
+
+  const effectiveAvailableQty = useMemo(() => {
+    if (!selected) return 0
+    const key = instrumentKey(selected)
+    let qty = selected.quantity
+    for (const draft of staged) {
+      if (instrumentKey(draft.instrument) !== key) continue
+      const px = draft.unitPrice.trim() ? Number(draft.unitPrice) : draft.price
+      if (draft.side === 'buy') {
+        const q =
+          draft.mode === 'shares'
+            ? Number(draft.shares)
+            : px && px > 0
+              ? Number(draft.amount) / px
+              : 0
+        if (Number.isFinite(q) && q > 0) qty += q
+      } else if (draft.closePosition) {
+        qty = 0
+      } else {
+        const q =
+          draft.mode === 'shares'
+            ? Number(draft.shares)
+            : px && px > 0
+              ? Number(draft.amount) / px
+              : 0
+        if (Number.isFinite(q) && q > 0) qty = Math.max(0, qty - q)
+      }
+    }
+    return qty <= QTY_EPSILON ? 0 : qty
+  }, [selected, staged])
+
+  const projectedCash = useMemo(() => {
+    if (!detail) return 0
+    let cash = detail.cash
+    for (const draft of staged) {
+      const px = draft.unitPrice.trim() ? Number(draft.unitPrice) : draft.price
+      let amt = 0
+      if (draft.mode === 'amount') {
+        amt = Number(draft.amount) || 0
+      } else if (px && px > 0) {
+        amt = (Number(draft.shares) || 0) * px
+      }
+      if (draft.side === 'buy') cash -= amt
+      else cash += amt
+    }
+    return cash
+  }, [detail, staged])
+
   const effectivePrice = useMemo(() => {
     if (unitPrice.trim()) {
       const value = Number(unitPrice)
@@ -241,7 +318,26 @@ export function TradeSheet({
     return price
   }, [unitPrice, price])
 
+  const fullAmountCents = useMemo(() => {
+    if (effectiveAvailableQty <= QTY_EPSILON || effectivePrice == null) return null
+    return Math.round(effectiveAvailableQty * effectivePrice * 100) / 100
+  }, [effectiveAvailableQty, effectivePrice])
+
+  const isAmountFullClose = useMemo(() => {
+    if (side !== 'sell' || mode !== 'amount' || fullAmountCents == null) return false
+    const value = Number(amount)
+    if (!Number.isFinite(value) || value <= 0) return false
+    const roundedInput = Math.round(value * 100) / 100
+    return Math.abs(roundedInput - fullAmountCents) <= AMOUNT_CENT_TOLERANCE
+  }, [side, mode, amount, fullAmountCents])
+
   const previewQuantity = useMemo(() => {
+    if (side === 'sell' && closePosition) {
+      return effectiveAvailableQty > QTY_EPSILON ? effectiveAvailableQty : null
+    }
+    if (isAmountFullClose) {
+      return effectiveAvailableQty
+    }
     if (mode === 'shares') {
       const value = Number(shares)
       return Number.isFinite(value) && value > 0 ? value : null
@@ -249,7 +345,7 @@ export function TradeSheet({
     const value = Number(amount)
     if (!Number.isFinite(value) || value <= 0 || !effectivePrice) return null
     return value / effectivePrice
-  }, [mode, shares, amount, effectivePrice])
+  }, [side, closePosition, effectiveAvailableQty, isAmountFullClose, mode, shares, amount, effectivePrice])
 
   const tradeAmountValue = useMemo(() => {
     if (mode === 'amount') {
@@ -257,32 +353,52 @@ export function TradeSheet({
       return Number.isFinite(value) && value > 0 ? value : null
     }
     if (previewQuantity == null || !effectivePrice) return null
-    return previewQuantity * effectivePrice
+    return Math.round(previewQuantity * effectivePrice * 100) / 100
   }, [mode, amount, previewQuantity, effectivePrice])
 
   const cashCovers =
     side === 'buy' && tradeAmountValue != null && detail
-      ? tradeAmountValue <= detail.cash
+      ? tradeAmountValue <= projectedCash + AMOUNT_CENT_TOLERANCE
       : null
-  const sellExceeds =
-    side === 'sell' && previewQuantity != null && selected
-      ? previewQuantity > selected.quantity + 1e-9
-      : null
+  const sellExceeds = useMemo(() => {
+    if (side !== 'sell' || !selected) return null
+    if (closePosition) return effectiveAvailableQty <= QTY_EPSILON
+    if (mode === 'amount') {
+      if (tradeAmountValue == null || fullAmountCents == null) {
+        return effectiveAvailableQty <= QTY_EPSILON && tradeAmountValue != null
+          ? true
+          : null
+      }
+      const roundedInput = Math.round(tradeAmountValue * 100) / 100
+      return roundedInput > fullAmountCents + AMOUNT_CENT_TOLERANCE
+    }
+    if (previewQuantity == null) return null
+    return previewQuantity > effectiveAvailableQty + QTY_EPSILON
+  }, [
+    side,
+    selected,
+    closePosition,
+    effectiveAvailableQty,
+    mode,
+    tradeAmountValue,
+    fullAmountCents,
+    previewQuantity,
+  ])
 
   async function loadPrice(instrument: PickerInstrument) {
-    setPrice(null)
+    setSeriesPoints([])
     if (instrument.id == null) return
     try {
-      const payload = await api.instrumentSeries(instrument.id, 7)
-      const last = payload.points[payload.points.length - 1]
-      setPrice(last ? last.value : null)
+      const payload = await api.instrumentSeries(instrument.id, 365)
+      setSeriesPoints(payload.points)
     } catch {
-      setPrice(null)
+      setSeriesPoints([])
     }
   }
 
   function pickInstrument(instrument: PickerInstrument) {
     setSelected(instrument)
+    setClosePosition(false)
     setPickerOpen(false)
     setPickerQuery('')
     setRemoteResults([])
@@ -295,12 +411,23 @@ export function TradeSheet({
     setAmount('')
     setShares('')
     setUnitPrice('')
+    setClosePosition(false)
     setDate(today())
+  }
+
+  function fillClearPosition() {
+    if (!selected || effectiveAvailableQty <= QTY_EPSILON) return
+    setMode('shares')
+    setShares(formatQuantity(effectiveAvailableQty, 6))
+    setAmount('')
+    setClosePosition(true)
   }
 
   function currentDraft(): Omit<StagedTrade, 'key'> | null {
     if (!selected) return null
-    if (mode === 'amount') {
+    if (side === 'sell' && closePosition) {
+      if (effectiveAvailableQty <= QTY_EPSILON) return null
+    } else if (mode === 'amount') {
       const value = Number(amount)
       if (!Number.isFinite(value) || value <= 0) return null
     } else {
@@ -316,10 +443,12 @@ export function TradeSheet({
       price,
       unitPrice,
       date,
+      closePosition: side === 'sell' && closePosition,
     }
   }
 
   function stageNext() {
+    if (sellExceeds) return
     const draft = currentDraft()
     if (draft) {
       setStaged((current) => [
@@ -330,7 +459,7 @@ export function TradeSheet({
     setError('')
     resetForm()
     setSelected(null)
-    setPrice(null)
+    setSeriesPoints([])
     setPickerQuery('')
     setRemoteResults([])
     setPickerOpen(true)
@@ -372,6 +501,7 @@ export function TradeSheet({
           amount: draft.mode === 'amount' ? Number(draft.amount) : undefined,
           quantity: draft.mode === 'shares' ? Number(draft.shares) : undefined,
           price: draft.unitPrice.trim() ? Number(draft.unitPrice) : undefined,
+          close_position: draft.closePosition || undefined,
         })
         submitted += 1
       }
@@ -402,6 +532,7 @@ export function TradeSheet({
               type="button"
               className="text-btn"
               style={{ width: '100%', justifyContent: 'center', marginBottom: 6 }}
+              disabled={Boolean(sellExceeds)}
               onClick={stageNext}
             >
               <ChevronDown size={14} />
@@ -414,7 +545,11 @@ export function TradeSheet({
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={submitting || (!staged.length && !currentDraft())}
+                disabled={
+                  submitting ||
+                  Boolean(sellExceeds) ||
+                  (!staged.length && !currentDraft())
+                }
                 onClick={() => void submitAll()}
               >
                 {t('portfolios.submitTrade')}
@@ -433,9 +568,9 @@ export function TradeSheet({
                 <small>
                   {selected
                     ? `${selected.symbol} · ${t(`market.${selected.market}`)}${
-                        selected.quantity > 0
+                        effectiveAvailableQty > 0
                           ? ` · ${t('portfolios.heldLabel', {
-                              qty: selected.quantity.toFixed(0),
+                              qty: formatQuantity(effectiveAvailableQty, 4),
                               unit: shareUnit,
                             })}`
                           : ''
@@ -443,7 +578,9 @@ export function TradeSheet({
                     : t('portfolios.pickerSearch')}
                 </small>
               </span>
-              <span className="px">{price != null ? price.toFixed(2) : '--'}</span>
+              <span className="px">
+                {formatUnitPrice(price, selected?.asset_type)}
+              </span>
               <ChevronDown size={15} className="chev" />
             </button>
           </div>
@@ -465,7 +602,10 @@ export function TradeSheet({
               <button
                 type="button"
                 className={`dir-card ${side === 'buy' ? 'is-buy' : ''}`}
-                onClick={() => setSide('buy')}
+                onClick={() => {
+                  setSide('buy')
+                  setClosePosition(false)
+                }}
               >
                 <span className="dir-top">
                   <span className="arrow">↑</span>
@@ -476,7 +616,10 @@ export function TradeSheet({
               <button
                 type="button"
                 className={`dir-card ${side === 'sell' ? 'is-sell' : ''}`}
-                onClick={() => setSide('sell')}
+                onClick={() => {
+                  setSide('sell')
+                  setClosePosition(false)
+                }}
               >
                 <span className="dir-top">
                   <span className="arrow">↓</span>
@@ -494,7 +637,10 @@ export function TradeSheet({
                 compact
                 className="trade-mode-segment"
                 value={mode}
-                onChange={setMode}
+                onChange={(next) => {
+                  setMode(next)
+                  setClosePosition(false)
+                }}
                 options={[
                   { value: 'amount', label: t('portfolios.byAmount') },
                   { value: 'shares', label: t('portfolios.byShares') },
@@ -508,22 +654,49 @@ export function TradeSheet({
                 inputMode="decimal"
                 placeholder="0.00"
                 value={mode === 'amount' ? amount : shares}
-                onChange={(event) =>
-                  mode === 'amount'
-                    ? setAmount(event.target.value)
-                    : setShares(event.target.value)
-                }
+                onChange={(event) => {
+                  setClosePosition(false)
+                  if (mode === 'amount') setAmount(event.target.value)
+                  else setShares(event.target.value)
+                }}
               />
+              {side === 'sell' && selected && effectiveAvailableQty > QTY_EPSILON ? (
+                <button
+                  type="button"
+                  className={`clear-pos-btn${closePosition ? ' is-active' : ''}`}
+                  onClick={fillClearPosition}
+                >
+                  {t('portfolios.clearPosition')}
+                </button>
+              ) : null}
               <span className="amount-unit">
                 {mode === 'amount' ? t('portfolios.unitYuan') : shareUnit}
               </span>
             </div>
             <span className="amount-hint">
-              {mode === 'amount'
-                ? previewQuantity != null
-                  ? `≈ ${previewQuantity.toFixed(2)} ${shareUnit}`
-                  : t('portfolios.fillEmpty')
-                : t('mobile.tradeEmpty')}
+              {side === 'sell' && closePosition
+                ? tradeAmountValue != null && detail
+                  ? t('portfolios.clearPositionHint', {
+                      qty: formatQuantity(effectiveAvailableQty, 4),
+                      unit: shareUnit,
+                      amount: formatMoney(tradeAmountValue, detail.currency, language),
+                    })
+                  : t('portfolios.clearPositionHintNoPrice', {
+                      qty: formatQuantity(effectiveAvailableQty, 4),
+                      unit: shareUnit,
+                    })
+                : mode === 'amount'
+                  ? isAmountFullClose
+                    ? t('portfolios.sellFullAmountHint', {
+                        qty: formatQuantity(effectiveAvailableQty, 4),
+                        unit: shareUnit,
+                      })
+                    : previewQuantity != null
+                      ? `≈ ${formatQuantity(previewQuantity, 4)} ${shareUnit}`
+                      : t('portfolios.fillEmpty')
+                  : tradeAmountValue != null && detail
+                    ? `≈ ${formatMoney(tradeAmountValue, detail.currency, language)}`
+                    : t('mobile.tradeEmpty')}
             </span>
           </div>
 
@@ -531,7 +704,7 @@ export function TradeSheet({
             <label>{t('portfolios.unitPriceLabel')}</label>
             <input
               inputMode="decimal"
-              placeholder={price != null ? price.toFixed(2) : '0.00'}
+              placeholder={price != null ? formatUnitPrice(price, selected?.asset_type) : '0.00'}
               value={unitPrice}
               onChange={(event) => setUnitPrice(event.target.value)}
             />
@@ -568,9 +741,19 @@ export function TradeSheet({
                   <strong>{draft.instrument.name}</strong>
                   <span>
                     {draft.side === 'buy' ? t('portfolios.buy') : t('portfolios.sell')}{' '}
-                    {draft.mode === 'amount'
-                      ? `${draft.amount} ${t('portfolios.unitYuan')}`
-                      : `${draft.shares} ${shareUnit}`}
+                    {draft.closePosition
+                      ? `${t('portfolios.clearPosition')} (${draft.shares} ${
+                          draft.instrument.asset_type === 'open_end_fund'
+                            ? t('portfolios.unitFund')
+                            : t('portfolios.unitStock')
+                        })`
+                      : draft.mode === 'amount'
+                        ? `${draft.amount} ${t('portfolios.unitYuan')}`
+                        : `${draft.shares} ${
+                            draft.instrument.asset_type === 'open_end_fund'
+                              ? t('portfolios.unitFund')
+                              : t('portfolios.unitStock')
+                          }`}
                   </span>
                   <button
                     type="button"
@@ -596,9 +779,9 @@ export function TradeSheet({
                       : 'portfolios.estFill',
                     {
                       date,
-                      price: effectivePrice.toFixed(2),
+                      price: formatUnitPrice(effectivePrice, selected?.asset_type),
                       side: side === 'buy' ? t('portfolios.buy') : t('portfolios.sell'),
-                      qty: previewQuantity.toFixed(2),
+                      qty: formatQuantity(previewQuantity, 4),
                       unit: shareUnit,
                     }
                   )
@@ -613,11 +796,11 @@ export function TradeSheet({
               <span className={`line ${sellExceeds ? 'warn' : 'ok'}`}>
                 {sellExceeds
                   ? t('portfolios.sellExceeds', {
-                      qty: selected.quantity.toFixed(2),
+                      qty: formatQuantity(effectiveAvailableQty, 4),
                       unit: shareUnit,
                     })
                   : t('portfolios.sellAvailable', {
-                      qty: selected.quantity.toFixed(2),
+                      qty: formatQuantity(effectiveAvailableQty, 4),
                       unit: shareUnit,
                     })}
               </span>
@@ -675,7 +858,7 @@ export function TradeSheet({
                       {option.quantity > 0 ? (
                         <span className="qty">
                           {t('portfolios.heldLabel', {
-                            qty: option.quantity.toFixed(0),
+                            qty: formatQuantity(option.quantity, 4),
                             unit:
                               option.asset_type === 'open_end_fund'
                                 ? t('portfolios.unitFund')

@@ -378,3 +378,88 @@ def test_trade_accepts_a_new_instrument_payload(tmp_path: Path):
     detail = client.get(f"/api/portfolios/{portfolio_id}").json()
     assert detail["scope"] == "us"
     assert [position["symbol"] for position in detail["positions"]] == ["NVDA"]
+
+
+def test_custom_price_amount_close_and_cascade_rollback(tmp_path: Path):
+    client = make_client(tmp_path)
+    cn_id, _ = seed_instruments(client)
+    portfolio_id = create_portfolio(client, [cn_id], capital=20000.0)
+
+    # Buy by amount with custom 3-decimal ETF-like fill price
+    t1 = client.post(
+        f"/api/portfolios/{portfolio_id}/trades",
+        json={
+            "instrument_id": cn_id,
+            "side": "buy",
+            "trade_date": "2026-11-24",
+            "input_mode": "amount",
+            "amount": 3500.0,
+            "price": 1.094,
+        },
+    )
+    assert t1.status_code == 201, t1.text
+    t1_body = t1.json()
+    assert t1_body["price"] == 1.094
+
+    # Same-day partial sell by shares
+    t2 = client.post(
+        f"/api/portfolios/{portfolio_id}/trades",
+        json={
+            "instrument_id": cn_id,
+            "side": "sell",
+            "trade_date": "2026-11-24",
+            "input_mode": "shares",
+            "quantity": 3000.0,
+            "price": 0.885,
+        },
+    )
+    assert t2.status_code == 201, t2.text
+    t2_body = t2.json()
+
+    # Amount-mode full liquidation (199.268739 * 0.881 = 175.5557 -> 175.56) clears to 0
+    t3 = client.post(
+        f"/api/portfolios/{portfolio_id}/trades",
+        json={
+            "instrument_id": cn_id,
+            "side": "sell",
+            "trade_date": "2026-11-24",
+            "input_mode": "amount",
+            "amount": 175.56,
+            "price": 0.881,
+        },
+    )
+    assert t3.status_code == 201, t3.text
+    detail = client.get(f"/api/portfolios/{portfolio_id}").json()
+    assert detail["positions"] == []
+    assert detail["position_count"] == 0
+    assert detail["cash"] == 19330.56
+    assert detail["realized_pnl"] == -669.44
+
+    # Cascade rollback from t2 removes both t2 and t3 atomically
+    rb = client.post(f"/api/portfolios/{portfolio_id}/trades/{t2_body['id']}/rollback")
+    assert rb.status_code == 200, rb.text
+    rb_body = rb.json()
+    assert rb_body["ok"] is True
+    assert rb_body["rolled_back_count"] == 2
+    assert rb_body["rolled_back_ids"] == [t2_body["id"], t3.json()["id"]]
+
+    after_rb = client.get(f"/api/portfolios/{portfolio_id}").json()
+    assert [tr["id"] for tr in after_rb["trades"]] == [t1_body["id"]]
+    assert after_rb["cash"] == 16500.0
+
+    # Explicit close_position: true clears remaining fractional shares to exact 0
+    t4 = client.post(
+        f"/api/portfolios/{portfolio_id}/trades",
+        json={
+            "instrument_id": cn_id,
+            "side": "sell",
+            "trade_date": "2026-11-24",
+            "input_mode": "shares",
+            "close_position": True,
+            "price": 0.881,
+        },
+    )
+    assert t4.status_code == 201, t4.text
+    final_detail = client.get(f"/api/portfolios/{portfolio_id}").json()
+    assert final_detail["positions"] == []
+    assert round(final_detail["total_value"] - 20000.0, 2) == final_detail["total_pnl"]

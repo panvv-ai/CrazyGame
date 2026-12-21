@@ -553,35 +553,46 @@ export function FullSheet({
 export function ConfirmDialog({
   title,
   body,
+  details,
   confirmLabel,
   onConfirm,
   onClose,
   danger = false,
+  busy = false,
 }: {
   title: string
   body: string
+  details?: ReactNode
   confirmLabel: string
   onConfirm: () => void
   onClose: () => void
   danger?: boolean
+  busy?: boolean
 }) {
   const { t } = useTranslation()
   return createPortal(
     <div className="backdrop confirm-wrap confirm-portal" onClick={(event) => {
-      if (event.target === event.currentTarget) onClose()
+      if (event.target === event.currentTarget && !busy) onClose()
     }}>
       <div className="confirm">
         <h2>{title}</h2>
         <p>{body}</p>
+        {details ? <div className="confirm-details">{details}</div> : null}
         <div className="actions">
           <button
             type="button"
             className={`btn ${danger ? 'btn-danger' : 'btn-primary'}`}
+            disabled={busy}
             onClick={onConfirm}
           >
             {confirmLabel}
           </button>
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={busy}
+            onClick={onClose}
+          >
             {t('common.cancel')}
           </button>
         </div>

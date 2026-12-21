@@ -57,6 +57,8 @@ class TradePayload(BaseModel):
     input_mode: Literal["amount", "shares"] = "amount"
     amount: float | None = None
     quantity: float | None = None
+    price: float | None = None
+    close_position: bool = False
     note: str = ""
 
 
@@ -348,7 +350,23 @@ def add_trade(
             amount=payload.amount,
             quantity=payload.quantity,
             note=payload.note,
+            price_override=payload.price,
+            close_position=payload.close_position,
         )
+    except PortfolioError as error:
+        raise _fail(error) from error
+
+
+@router.post("/{portfolio_id}/trades/{trade_id}/rollback")
+def rollback_trade(
+    portfolio_id: int,
+    trade_id: int,
+    request: Request,
+    db=Depends(get_session),
+):
+    portfolio = _portfolio(db, portfolio_id)
+    try:
+        return _service(request).rollback_trade(db, portfolio, trade_id)
     except PortfolioError as error:
         raise _fail(error) from error
 

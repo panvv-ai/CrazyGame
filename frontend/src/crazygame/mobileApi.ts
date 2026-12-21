@@ -31,7 +31,9 @@ import type {
 } from './types'
 import { formatDateTime, freshnessLabelKey, instrumentScope } from './lib'
 import {
+  AMOUNT_CENT_TOLERANCE,
   PORTFOLIO_CURRENCY,
+  QTY_EPSILON,
   buildReportPayload,
   computeMetrics,
   portfolioScopeOf,
@@ -945,7 +947,6 @@ async function portfolioDetailData(
       const byDate = b.trade_date.localeCompare(a.trade_date)
       return byDate !== 0 ? byDate : b.id - a.id
     })
-    .slice(0, 50)
     .map((row) => {
       const instrument = findInstrument(state, row.instrument_id)
       return {
@@ -953,6 +954,7 @@ async function portfolioDetailData(
         instrument_id: row.instrument_id,
         name: instrument?.name ?? '',
         symbol: instrument?.symbol ?? '',
+        asset_type: instrument?.asset_type,
         side: row.side,
         trade_date: row.trade_date,
         input_mode: row.input_mode,
@@ -1214,6 +1216,7 @@ function portfolioTradeView(
     instrument_id: row.instrument_id,
     name: instrument?.name ?? '',
     symbol: instrument?.symbol ?? '',
+    asset_type: instrument?.asset_type,
     side: row.side,
     trade_date: row.trade_date,
     input_mode: row.input_mode,
@@ -1307,8 +1310,6 @@ async function addPortfolioTrade(
     ).padStart(2, '0')}`
   if (tradeDate > localDate(today)) throw new Error('future_trade_date')
   if (tradeDate < localDate(earliest)) throw new Error('trade_date_too_old')
-  const cache = newMarketCache()
-  const priced = await priceForTradeDate(state, instrument, tradeDate, cache)
   const overridePrice =
     body.price == null || body.price === '' ? null : Number(body.price)
   if (
@@ -1317,24 +1318,74 @@ async function addPortfolioTrade(
   ) {
     throw new Error('invalid_trade_price')
   }
-  const tradePrice = overridePrice ?? priced.price
-  const side = body.side === 'sell' ? 'sell' : 'buy'
-  const inputMode = body.input_mode === 'shares' ? 'shares' : 'amount'
-  const amount = body.amount == null ? null : Number(body.amount)
-  const quantity = body.quantity == null ? null : Number(body.quantity)
-  let resolvedQuantity = 0
-  let resolvedAmount = 0
-  if (inputMode === 'amount') {
-    if (!amount || amount <= 0) throw new Error('amount_required')
-    resolvedQuantity = amount / tradePrice
-    resolvedAmount = amount
+  let tradePrice: number
+  let pricedAt: string
+  if (overridePrice != null) {
+    tradePrice = overridePrice
+    pricedAt = tradeDate
   } else {
-    if (!quantity || quantity <= 0) throw new Error('quantity_required')
-    resolvedQuantity = quantity
-    resolvedAmount = resolvedQuantity * tradePrice
+    const cache = newMarketCache()
+    const priced = await priceForTradeDate(state, instrument, tradeDate, cache)
+    tradePrice = priced.price
+    pricedAt = priced.pricedAt
   }
 
+  const side = body.side === 'sell' ? 'sell' : 'buy'
+  const inputMode = body.input_mode === 'shares' ? 'shares' : 'amount'
+  const closePosition = Boolean(body.close_position) && side === 'sell'
+  const amount = body.amount == null ? null : Number(body.amount)
+  const quantity = body.quantity == null ? null : Number(body.quantity)
+
+  const existingTrades = existing.map(tradeLike)
+  let availableQty = 0
+  if (side === 'sell') {
+    const priorTrades = existingTrades.filter((item) => item.trade_date <= tradeDate)
+    const priorPositions = positionsFromTrades(priorTrades)
+    availableQty = priorPositions.get(instrument.id)?.quantity ?? 0
+  }
+
+  let resolvedQuantity = 0
+  let resolvedAmount = 0
+  if (closePosition) {
+    if (availableQty <= QTY_EPSILON) throw new Error('insufficient_position')
+    resolvedQuantity = availableQty
+    resolvedAmount = round(resolvedQuantity * tradePrice, 2)
+  } else if (inputMode === 'amount') {
+    if (!amount || !Number.isFinite(amount) || amount <= 0) {
+      throw new Error('amount_required')
+    }
+    resolvedAmount = round(amount, 2)
+    if (side === 'sell' && availableQty > QTY_EPSILON) {
+      const fullValueCents = round(availableQty * tradePrice, 2)
+      if (Math.abs(resolvedAmount - fullValueCents) <= AMOUNT_CENT_TOLERANCE) {
+        resolvedQuantity = availableQty
+        resolvedAmount = fullValueCents
+      } else {
+        resolvedQuantity = round(resolvedAmount / tradePrice, 6)
+      }
+    } else {
+      resolvedQuantity = round(resolvedAmount / tradePrice, 6)
+    }
+  } else {
+    if (!quantity || !Number.isFinite(quantity) || quantity <= 0) {
+      throw new Error('quantity_required')
+    }
+    if (
+      side === 'sell' &&
+      availableQty > QTY_EPSILON &&
+      Math.abs(quantity - availableQty) <= QTY_EPSILON
+    ) {
+      resolvedQuantity = availableQty
+    } else {
+      resolvedQuantity = round(quantity, 6)
+    }
+    resolvedAmount = round(resolvedQuantity * tradePrice, 2)
+  }
+
+  const candidateId =
+    existing.reduce((maxId, item) => Math.max(maxId, item.id), 0) + 1
   const candidate: TradeLike = {
+    id: candidateId,
     instrument_id: instrument.id,
     side,
     trade_date: tradeDate,
@@ -1343,7 +1394,7 @@ async function addPortfolioTrade(
     price: tradePrice,
   }
   try {
-    positionsFromTrades([...existing.map(tradeLike), candidate])
+    positionsFromTrades([...existingTrades, candidate])
   } catch {
     throw new Error('insufficient_position')
   }
@@ -1359,7 +1410,7 @@ async function addPortfolioTrade(
     amount: resolvedAmount,
     price: tradePrice,
     note: String(body.note ?? ''),
-    priced_at: priced.pricedAt,
+    priced_at: pricedAt,
     created_at: new Date().toISOString(),
   }
   state.portfolio_trades.push(row)
@@ -2531,8 +2582,38 @@ export async function mobileApiRequest<T>(
       return { items } as T
     }
 
-    if (segments[2] === 'trades' && method === 'POST') {
+    if (segments[2] === 'trades' && !segments[3] && method === 'POST') {
       return (await addPortfolioTrade(state, portfolio, body)) as T
+    }
+
+    if (
+      segments[2] === 'trades' &&
+      segments[3] &&
+      segments[4] === 'rollback' &&
+      method === 'POST'
+    ) {
+      const targetId = Number(segments[3])
+      const ordered = portfolioRows(state, portfolio.id)
+      const targetIndex = ordered.findIndex((row) => row.id === targetId)
+      if (targetIndex < 0) throw new Error('trade_not_found')
+      const toRemove = ordered.slice(targetIndex)
+      const removeIds = new Set(toRemove.map((row) => row.id))
+      const remaining = ordered.slice(0, targetIndex)
+      try {
+        positionsFromTrades(remaining.map(tradeLike))
+      } catch {
+        throw new Error('invalid_ledger')
+      }
+      state.portfolio_trades = state.portfolio_trades.filter(
+        (row) => !(row.portfolio_id === portfolio.id && removeIds.has(row.id))
+      )
+      portfolio.updated_at = new Date().toISOString()
+      saveState(state)
+      return {
+        ok: true,
+        rolled_back_count: toRemove.length,
+        rolled_back_ids: toRemove.map((row) => row.id),
+      } as T
     }
 
     if (segments[2] === 'trades' && segments[3] && method === 'DELETE') {

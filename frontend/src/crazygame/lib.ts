@@ -53,6 +53,31 @@ export function formatMoney(value: number | null | undefined, currency: string, 
   }).format(value)
 }
 
+export function priceDecimals(assetType?: string): number {
+  if (assetType === 'open_end_fund') return 4
+  if (assetType === 'listed_etf') return 3
+  return 2
+}
+
+export function formatUnitPrice(
+  value: number | null | undefined,
+  assetType?: string
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '--'
+  return value.toFixed(priceDecimals(assetType))
+}
+
+export function formatQuantity(
+  value: number | null | undefined,
+  maxDecimals = 4
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '--'
+  const factor = 10 ** maxDecimals
+  const rounded = Math.round(value * factor) / factor
+  if (Math.abs(rounded) < 1e-9) return '0'
+  return rounded.toFixed(maxDecimals).replace(/\.?0+$/, '')
+}
+
 export function formatDateTime(value: string | null | undefined, language: Language): string {
   if (!value) return '--'
   const date = new Date(value)

@@ -249,6 +249,7 @@ export const api = {
       amount?: number | null
       quantity?: number | null
       price?: number | null
+      close_position?: boolean
       note?: string
     }
   ) =>
@@ -260,6 +261,11 @@ export const api = {
     request<{ ok: boolean }>(`/portfolios/${id}/trades/${tradeId}`, {
       method: 'DELETE',
     }),
+  rollbackTrade: (id: number, tradeId: number) =>
+    request<{ ok: boolean; rolled_back_count: number; rolled_back_ids: number[] }>(
+      `/portfolios/${id}/trades/${tradeId}/rollback`,
+      { method: 'POST' }
+    ),
   portfolioReportLatest: (id: number) =>
     request<PortfolioReport | null>(`/portfolios/${id}/report/latest`),
   portfolioReportRun: (id: number, tradeDate?: string) =>

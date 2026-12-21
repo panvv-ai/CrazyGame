@@ -549,4 +549,105 @@ describe('mobile local portfolio API', () => {
     expect(systemText).not.toContain('Live portfolio context')
     aiStreamHandler = null
   })
+
+  it('handles same-day buy/sell, exact close_position, amount-mode full close, and cascade rollback', async () => {
+    const etfPortfolio = await request<PortfolioDetail>('/portfolios', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: '场内ETF',
+        description: '',
+        capital: 20000,
+        instrument_ids: [],
+      }),
+    })
+
+    // 1. Same-day buy then sell must not fail due to candidate id ordering
+    const t1 = await request<PortfolioTrade>(`/portfolios/${etfPortfolio.id}/trades`, {
+      method: 'POST',
+      body: JSON.stringify({
+        instrument_id: 1,
+        side: 'buy',
+        trade_date: '2026-01-04',
+        input_mode: 'amount',
+        amount: 3500,
+        price: 1.094,
+      }),
+    })
+    const t2 = await request<PortfolioTrade>(`/portfolios/${etfPortfolio.id}/trades`, {
+      method: 'POST',
+      body: JSON.stringify({
+        instrument_id: 1,
+        side: 'sell',
+        trade_date: '2026-01-04',
+        input_mode: 'shares',
+        quantity: 3000,
+        price: 0.885,
+      }),
+    })
+    expect(t2.quantity).toBe(3000)
+    expect(t2.amount).toBe(2655)
+
+    // Remaining shares = round(3500 / 1.094, 6) - 3000 = 199.268739
+    const midDetail = await request<PortfolioDetail>(`/portfolios/${etfPortfolio.id}`)
+    expect(midDetail.positions).toHaveLength(1)
+    expect(midDetail.positions[0].quantity).toBeCloseTo(199.268739, 5)
+
+    // 2. Amount-mode full close: entering the cent-rounded full value (199.268739 * 0.881 = 175.5557 -> 175.56)
+    // must 100% clear to zero instead of throwing insufficient_position or leaving dust!
+    const t3 = await request<PortfolioTrade>(`/portfolios/${etfPortfolio.id}/trades`, {
+      method: 'POST',
+      body: JSON.stringify({
+        instrument_id: 1,
+        side: 'sell',
+        trade_date: '2026-01-04',
+        input_mode: 'amount',
+        amount: 175.56,
+        price: 0.881,
+      }),
+    })
+    expect(t3.amount).toBe(175.56)
+
+    const afterAmountClose = await request<PortfolioDetail>(`/portfolios/${etfPortfolio.id}`)
+    expect(afterAmountClose.positions).toHaveLength(0)
+    expect(afterAmountClose.position_count).toBe(0)
+    // Cash = 20000 - 3500 + 2655 + 175.56 = 19330.56
+    expect(afterAmountClose.cash).toBe(19330.56)
+    expect(afterAmountClose.realized_pnl).toBe(-669.44)
+    expect(afterAmountClose.total_pnl).toBe(-669.44)
+
+    // 3. Roll back t2 (which must cascade-rollback both t2 and t3!)
+    const rb = await request<{
+      ok: boolean
+      rolled_back_count: number
+      rolled_back_ids: number[]
+    }>(`/portfolios/${etfPortfolio.id}/trades/${t2.id}/rollback`, {
+      method: 'POST',
+    })
+    expect(rb.ok).toBe(true)
+    expect(rb.rolled_back_count).toBe(2)
+    expect(rb.rolled_back_ids).toEqual([t2.id, t3.id])
+
+    const afterRollback = await request<PortfolioDetail>(`/portfolios/${etfPortfolio.id}`)
+    expect(afterRollback.trades.map((tr) => tr.id)).toEqual([t1.id])
+    expect(afterRollback.cash).toBe(16500)
+    expect(afterRollback.positions).toHaveLength(1)
+
+    // 4. Explicit close_position: true clears the entire fractional position cleanly
+    const t4 = await request<PortfolioTrade>(`/portfolios/${etfPortfolio.id}/trades`, {
+      method: 'POST',
+      body: JSON.stringify({
+        instrument_id: 1,
+        side: 'sell',
+        trade_date: '2026-01-04',
+        input_mode: 'shares',
+        close_position: true,
+        price: 0.881,
+      }),
+    })
+    expect(t4.quantity).toBeCloseTo(3199.268739, 5)
+    const afterExplicitClose = await request<PortfolioDetail>(`/portfolios/${etfPortfolio.id}`)
+    expect(afterExplicitClose.positions).toHaveLength(0)
+    expect(afterExplicitClose.position_count).toBe(0)
+    expect(afterExplicitClose.total_value - 20000).toBeCloseTo(afterExplicitClose.total_pnl, 2)
+  })
 })
