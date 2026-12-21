@@ -1,11 +1,48 @@
 from __future__ import annotations
 
 import json
+import time
 from datetime import date
+from threading import Lock
 
 from sqlalchemy import select
 
 from src.crazygame.domain.models import Portfolio, PortfolioReport, utc_now
+
+_IN_FLIGHT_LOCK = Lock()
+_IN_FLIGHT_REPORTS: dict[int, float] = {}
+_REPORT_IN_FLIGHT_TTL_SECONDS = 20 * 60
+
+
+class ReportInProgressError(RuntimeError):
+    """同一组合已有日报生成任务在运行中。"""
+
+
+def is_report_running(portfolio_id: int) -> bool:
+    now = time.monotonic()
+    with _IN_FLIGHT_LOCK:
+        started = _IN_FLIGHT_REPORTS.get(portfolio_id)
+        if started is None:
+            return False
+        if now - started > _REPORT_IN_FLIGHT_TTL_SECONDS:
+            _IN_FLIGHT_REPORTS.pop(portfolio_id, None)
+            return False
+        return True
+
+
+def _acquire_report_slot(portfolio_id: int) -> bool:
+    now = time.monotonic()
+    with _IN_FLIGHT_LOCK:
+        started = _IN_FLIGHT_REPORTS.get(portfolio_id)
+        if started is not None and now - started <= _REPORT_IN_FLIGHT_TTL_SECONDS:
+            return False
+        _IN_FLIGHT_REPORTS[portfolio_id] = now
+        return True
+
+
+def _release_report_slot(portfolio_id: int) -> None:
+    with _IN_FLIGHT_LOCK:
+        _IN_FLIGHT_REPORTS.pop(portfolio_id, None)
 
 DATA_ONLY_NOTICE = {
     "zh-CN": "> 数据基于当日收盘价；场外基金为估算值，非官方净值。本报告由 CrazyGame 自动生成，不构成投资建议。",
@@ -44,10 +81,14 @@ class PortfolioReportService:
             ).all()
         results = []
         for portfolio_id in ids:
+            if is_report_running(portfolio_id):
+                continue
             try:
                 results.append(
                     self.generate_one(portfolio_id, trade_date, language=language)
                 )
+            except ReportInProgressError:
+                continue
             except Exception as error:  # 单个组合失败不影响其它组合
                 results.append(
                     {
@@ -67,53 +108,69 @@ class PortfolioReportService:
         force: bool = False,
     ) -> dict:
         stamp = trade_date.isoformat()
-        with self.session_factory() as db:
-            row = db.scalar(
-                select(PortfolioReport).where(
-                    PortfolioReport.portfolio_id == portfolio_id,
-                    PortfolioReport.trade_date == stamp,
+        if not force:
+            with self.session_factory() as db:
+                cached_row = db.scalar(
+                    select(PortfolioReport).where(
+                        PortfolioReport.portfolio_id == portfolio_id,
+                        PortfolioReport.trade_date == stamp,
+                    )
                 )
-            )
-            if row is not None and row.status == "success" and not force:
-                return {**report_dict(row), "cached": True}
+                if cached_row is not None and cached_row.status == "success":
+                    return {**report_dict(cached_row), "cached": True}
 
-            portfolio = db.get(Portfolio, portfolio_id)
-            if portfolio is None:
-                raise ValueError("portfolio_not_found")
-
-            detail = self.portfolio_service.detail(db, portfolio)
-            payload = self._payload(db, detail)
-            content = self._data_markdown(portfolio, payload, language)
-            model_label = ""
-            error_text = ""
-
-            if self.ai_client is not None:
-                try:
-                    content = self.ai_client.complete(
-                        self._messages(portfolio, payload, language)
+        if not _acquire_report_slot(portfolio_id):
+            raise ReportInProgressError("report_in_progress")
+        try:
+            with self.session_factory() as db:
+                row = db.scalar(
+                    select(PortfolioReport).where(
+                        PortfolioReport.portfolio_id == portfolio_id,
+                        PortfolioReport.trade_date == stamp,
                     )
-                    content = (
-                        content.rstrip()
-                        + "\n\n"
-                        + DATA_ONLY_NOTICE.get(language, DATA_ONLY_NOTICE["zh-CN"])
-                    )
-                    model_label = str(getattr(self.ai_client, "model", "") or "")
-                except Exception as error:  # LLM 失败保留纯数据版
-                    error_text = str(error)
+                )
+                if row is not None and row.status == "success" and not force:
+                    return {**report_dict(row), "cached": True}
 
-            if row is None:
-                row = PortfolioReport(portfolio_id=portfolio_id, trade_date=stamp)
-                db.add(row)
-            row.language = language
-            row.status = "success"
-            row.payload_json = json.dumps(payload, ensure_ascii=False)
-            row.content_markdown = content
-            row.model_label = model_label
-            row.error = error_text
-            row.updated_at = utc_now()
-            db.commit()
-            db.refresh(row)
-            return report_dict(row)
+                portfolio = db.get(Portfolio, portfolio_id)
+                if portfolio is None:
+                    raise ValueError("portfolio_not_found")
+
+                detail = self.portfolio_service.detail(db, portfolio)
+                payload = self._payload(db, detail)
+                content = self._data_markdown(portfolio, payload, language)
+                model_label = ""
+                error_text = ""
+
+                if self.ai_client is not None:
+                    try:
+                        content = self.ai_client.complete(
+                            self._messages(portfolio, payload, language)
+                        )
+                        content = (
+                            content.rstrip()
+                            + "\n\n"
+                            + DATA_ONLY_NOTICE.get(language, DATA_ONLY_NOTICE["zh-CN"])
+                        )
+                        model_label = str(getattr(self.ai_client, "model", "") or "")
+                    except Exception as error:  # LLM 失败保留纯数据版
+                        error_text = str(error)
+
+                if row is None:
+                    row = PortfolioReport(portfolio_id=portfolio_id, trade_date=stamp)
+                    db.add(row)
+                row.language = language
+                row.status = "success"
+                row.payload_json = json.dumps(payload, ensure_ascii=False)
+                row.content_markdown = content
+                row.model_label = model_label
+                row.error = error_text
+                row.updated_at = utc_now()
+                db.commit()
+                db.refresh(row)
+                return report_dict(row)
+        finally:
+            _release_report_slot(portfolio_id)
 
     # -- 组装 -------------------------------------------------------
     def _payload(self, db, detail: dict) -> dict:

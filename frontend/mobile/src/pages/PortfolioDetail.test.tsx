@@ -167,4 +167,91 @@ describe('Mobile PortfolioDetail', () => {
       expect(notify).toHaveBeenCalledWith('已回滚 3 笔调仓')
     })
   })
+
+  it('refreshes today report via the refresh button and passes notify: true', async () => {
+    vi.mocked(api.portfolioReportRun).mockResolvedValue({
+      id: 99,
+      portfolio_id: 1,
+      trade_date: '2026-12-21',
+      status: 'success',
+      content_markdown: '## 刷新后的日报',
+      model_label: 'CrazyGame',
+      error: '',
+      generated_at: '2026-12-21T18:35:00Z',
+      payload: {
+        market_value: 175.42,
+        total_value: 19336.02,
+        day_pnl: -1.5,
+        day_pnl_pct: -0.85,
+        total_pnl_pct: -3.3,
+        position_ratio: 0.01,
+        streak: 0,
+        ranking_position: 1,
+        ranking_total: 1,
+        fund_freshness: 'official_nav',
+        members: [],
+      },
+    })
+    const { bump, notify } = renderDetail()
+    await screen.findByText(/199\.11 × 1\.046 → 0\.881/)
+
+    const refreshBtn = screen.getByRole('button', { name: '刷新日报' })
+    fireEvent.click(refreshBtn)
+
+    await waitFor(() => {
+      expect(api.portfolioReportRun).toHaveBeenCalledWith(1, undefined, { notify: true })
+      expect(bump).toHaveBeenCalled()
+      expect(notify).toHaveBeenCalledWith('日报已刷新')
+    })
+    expect(await screen.findByText('刷新后的日报')).toBeInTheDocument()
+  })
+
+  it('keeps refresh button clickable while generating, rejects duplicate clicks, and notifies user', async () => {
+    let finishRun!: (value: unknown) => void
+    vi.mocked(api.portfolioReportRun).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishRun = resolve
+        }) as never
+    )
+    const { notify } = renderDetail()
+    await screen.findByText(/199\.11 × 1\.046 → 0\.881/)
+
+    const refreshBtn = screen.getByRole('button', { name: '刷新日报' })
+    fireEvent.click(refreshBtn)
+    expect(api.portfolioReportRun).toHaveBeenCalledTimes(1)
+
+    // Button switches to 生成中… and remains clickable; clicking again rejects & shows toast
+    const busyBtn = await screen.findByRole('button', { name: '生成中…' })
+    expect(busyBtn).not.toBeDisabled()
+    fireEvent.click(busyBtn)
+
+    expect(api.portfolioReportRun).toHaveBeenCalledTimes(1)
+    expect(notify).toHaveBeenCalledWith('该组合日报正在生成中，请等待完成后再刷新')
+
+    finishRun({
+      id: 100,
+      portfolio_id: 1,
+      trade_date: '2026-12-21',
+      status: 'success',
+      content_markdown: '## 完成后的日报',
+      model_label: 'CrazyGame',
+      error: '',
+      generated_at: '2026-12-21T18:45:00Z',
+      payload: {
+        market_value: 175.42,
+        total_value: 19336.02,
+        day_pnl: -1.5,
+        day_pnl_pct: -0.85,
+        total_pnl_pct: -3.3,
+        position_ratio: 0.01,
+        streak: 0,
+        ranking_position: 1,
+        ranking_total: 1,
+        fund_freshness: 'official_nav',
+        members: [],
+      },
+    })
+    expect(await screen.findByText('完成后的日报')).toBeInTheDocument()
+  })
 })

@@ -4,12 +4,14 @@ import {
   ArrowLeftRight,
   ChevronDown,
   ChevronUp,
+  RefreshCw,
   RotateCcw,
   SlidersHorizontal,
   MoreHorizontal,
 } from 'lucide-react'
 
 import { api } from '../../../src/crazygame/api'
+import { isPortfolioReportRunning } from '../../../src/crazygame/mobileApi'
 import { PortfolioReportView } from '../components/PortfolioReportView'
 import {
   changeClass,
@@ -57,6 +59,10 @@ export function PortfolioDetail({
   const [expanded, setExpanded] = useState(false)
   const [tradesExpanded, setTradesExpanded] = useState(false)
   const [retryingReport, setRetryingReport] = useState(false)
+  const [refreshingReport, setRefreshingReport] = useState(false)
+  const [reportRunning, setReportRunning] = useState(() =>
+    isPortfolioReportRunning(portfolioId)
+  )
   const [tradeSide, setTradeSide] = useState<'all' | 'buy' | 'sell'>('all')
   const [tradeInstrument, setTradeInstrument] = useState<'all' | number>('all')
   const [rollbackTarget, setRollbackTarget] = useState<PortfolioTrade | null>(null)
@@ -66,6 +72,29 @@ export function PortfolioDetail({
     setTradeSide('all')
     setTradeInstrument('all')
     setTradesExpanded(false)
+    setReportRunning(isPortfolioReportRunning(portfolioId))
+  }, [portfolioId])
+
+  useEffect(() => {
+    const onStatusChanged = (event: Event) => {
+      const info = (
+        event as CustomEvent<{ portfolioId?: number; running?: boolean }>
+      ).detail
+      if (info?.portfolioId !== portfolioId) return
+      const nextRunning = Boolean(info.running)
+      setReportRunning(nextRunning)
+      if (!nextRunning) {
+        api
+          .portfolioReportLatest(portfolioId)
+          .then((latest) => {
+            if (latest) setReport(latest)
+          })
+          .catch(() => undefined)
+      }
+    }
+    window.addEventListener('crazygame:report-status-changed', onStatusChanged)
+    return () =>
+      window.removeEventListener('crazygame:report-status-changed', onStatusChanged)
   }, [portfolioId])
 
   useEffect(() => {
@@ -110,17 +139,64 @@ export function PortfolioDetail({
     }
   }, [portfolioId, refreshKey, t])
 
+  const reportBusy = refreshingReport || retryingReport || reportRunning
+
   async function retryReport() {
-    if (!detail || !report || retryingReport) return
+    if (!detail || !report) return
+    if (reportBusy) {
+      notify(t('portfolios.reportInProgress'))
+      return
+    }
     setRetryingReport(true)
     try {
-      const updated = await api.portfolioReportRun(detail.id, report.trade_date)
+      const updated = await api.portfolioReportRun(detail.id, report.trade_date, {
+        notify: true,
+      })
       setReport(updated)
+      window.dispatchEvent(new Event('crazygame:inbox-changed'))
       bump()
     } catch (reason) {
-      notify(reason instanceof Error ? reason.message : t('common.unknownError'))
+      const message = reason instanceof Error ? reason.message : t('common.unknownError')
+      notify(
+        message === 'report_in_progress' ? t('portfolios.reportInProgress') : message
+      )
     } finally {
       setRetryingReport(false)
+    }
+  }
+
+  async function refreshReport() {
+    if (!detail) return
+    if (reportBusy) {
+      notify(t('portfolios.reportInProgress'))
+      return
+    }
+    setRefreshingReport(true)
+    try {
+      const updated = await api.portfolioReportRun(detail.id, undefined, {
+        notify: true,
+      })
+      setReport(updated)
+      window.dispatchEvent(new Event('crazygame:inbox-changed'))
+      bump()
+      const pushed =
+        detail.report_subscribed &&
+        detail.subscription.push_enabled &&
+        detail.subscription.channel_ids.length > 0
+      notify(
+        t(
+          pushed
+            ? 'portfolios.reportRefreshedPushed'
+            : 'portfolios.reportRefreshed'
+        )
+      )
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : t('common.unknownError')
+      notify(
+        message === 'report_in_progress' ? t('portfolios.reportInProgress') : message
+      )
+    } finally {
+      setRefreshingReport(false)
     }
   }
 
@@ -504,15 +580,30 @@ export function PortfolioDetail({
                     : t('portfolios.noReportHint')
                 }
                 action={
-                  report ? (
+                  <div className="section-actions">
                     <button
                       type="button"
-                      className="section-action"
-                      onClick={() => setExpanded((value) => !value)}
+                      className={`section-action refresh-report-btn${reportBusy ? ' is-busy' : ''}`}
+                      onClick={() => void refreshReport()}
                     >
-                      {expanded ? t('mobile.collapse') : t('overview.viewFull')}
+                      <RefreshCw
+                        size={12}
+                        className={reportBusy ? 'is-spinning' : ''}
+                      />
+                      {reportBusy
+                        ? t('portfolios.reportGenerating')
+                        : t('portfolios.refreshReport')}
                     </button>
-                  ) : null
+                    {report ? (
+                      <button
+                        type="button"
+                        className="section-action"
+                        onClick={() => setExpanded((value) => !value)}
+                      >
+                        {expanded ? t('mobile.collapse') : t('overview.viewFull')}
+                      </button>
+                    ) : null}
+                  </div>
                 }
               />
               <div className="card">

@@ -1029,6 +1029,30 @@ button:focus-visible { outline: none; }
 }
 .trade-history-toggle:active { opacity: .75; }
 
+.section-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.refresh-report-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.refresh-report-btn.is-busy {
+  color: var(--muted);
+}
+.refresh-report-btn:disabled {
+  opacity: .55;
+}
+.refresh-report-btn .is-spinning {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
 .report-box { font-size: 12px; line-height: 1.7; color: var(--ink-soft); }
 .report-box h3 { margin: 14px 0 6px; font-size: 13px; color: var(--ink); }
 .report-box h3:first-child { margin-top: 0; }

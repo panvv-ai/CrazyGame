@@ -1151,8 +1151,12 @@ function addInboxMessage(
   return row
 }
 
-function hasReportMessage(state: MobileState, portfolioId: number, tradeDate: string) {
-  return state.inbox.some(
+function findReportMessage(
+  state: MobileState,
+  portfolioId: number,
+  tradeDate: string
+): StoredInboxMessage | undefined {
+  return state.inbox.find(
     (item) =>
       item.kind === 'report' &&
       item.ref_kind === 'portfolio' &&
@@ -1169,12 +1173,13 @@ async function pushPortfolioReport(
   summary: string,
   content: string,
   messageId: number,
-  feishuCard?: FeishuInteractiveCard
+  feishuCard?: FeishuInteractiveCard,
+  options: { forcePush?: boolean } = {}
 ) {
   if (!portfolio.report_push_enabled) return
   if (!portfolio.report_push_channel_ids.length) return
   const frequency = portfolio.report_push_frequency_days
-  if (frequency > 0 && portfolio.report_last_pushed_on) {
+  if (!options.forcePush && frequency > 0 && portfolio.report_last_pushed_on) {
     const elapsed =
       (Date.parse(`${tradeDate}T00:00:00Z`) -
         Date.parse(`${portfolio.report_last_pushed_on}T00:00:00Z`)) /
@@ -1419,14 +1424,56 @@ async function addPortfolioTrade(
   return portfolioTradeView(state, row)
 }
 
+const REPORT_IN_FLIGHT_TTL_MS = 20 * 60 * 1000
+
+interface InFlightReportTask {
+  portfolioId: number
+  tradeDate: string
+  source: 'auto' | 'manual'
+  startedAt: number
+}
+
+const inFlightReports = new Map<number, InFlightReportTask>()
+
+function emitReportStatusChanged(portfolioId: number, running: boolean) {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(
+      new CustomEvent('crazygame:report-status-changed', {
+        detail: { portfolioId, running },
+      })
+    )
+  }
+}
+
+export function isPortfolioReportRunning(portfolioId: number): boolean {
+  const task = inFlightReports.get(portfolioId)
+  if (!task) return false
+  if (Date.now() - task.startedAt > REPORT_IN_FLIGHT_TTL_MS) {
+    inFlightReports.delete(portfolioId)
+    emitReportStatusChanged(portfolioId, false)
+    return false
+  }
+  return true
+}
+
 async function generatePortfolioReportInternal(
   state: MobileState,
   portfolio: StoredPortfolio,
   tradeDate: string,
   language: string,
-  options: { force?: boolean; persist?: boolean } = {}
+  options: {
+    force?: boolean
+    persist?: boolean
+    forceNotify?: boolean
+    source?: 'auto' | 'manual'
+  } = {}
 ): Promise<PortfolioReport> {
-  const { force = false, persist = true } = options
+  const {
+    force = false,
+    persist = true,
+    forceNotify = false,
+    source = 'manual',
+  } = options
   if (persist && !force) {
     const existing = state.portfolio_reports.find(
       (row) =>
@@ -1436,6 +1483,42 @@ async function generatePortfolioReportInternal(
     )
     if (existing) return portfolioReportView(existing)
   }
+  if (persist) {
+    if (isPortfolioReportRunning(portfolio.id)) {
+      throw new Error('report_in_progress')
+    }
+    inFlightReports.set(portfolio.id, {
+      portfolioId: portfolio.id,
+      tradeDate,
+      source,
+      startedAt: Date.now(),
+    })
+    emitReportStatusChanged(portfolio.id, true)
+  }
+  try {
+    return await runPortfolioReportBody(
+      state,
+      portfolio,
+      tradeDate,
+      language,
+      { persist, forceNotify }
+    )
+  } finally {
+    if (persist) {
+      inFlightReports.delete(portfolio.id)
+      emitReportStatusChanged(portfolio.id, false)
+    }
+  }
+}
+
+async function runPortfolioReportBody(
+  state: MobileState,
+  portfolio: StoredPortfolio,
+  tradeDate: string,
+  language: string,
+  options: { persist: boolean; forceNotify: boolean }
+): Promise<PortfolioReport> {
+  const { persist, forceNotify } = options
   const cache = newMarketCache()
   const detail = await portfolioDetailData(state, portfolio, cache)
   const summaries = await Promise.all(
@@ -1621,9 +1704,55 @@ async function generatePortfolioReportInternal(
     row.generated_at = new Date().toISOString()
   }
 
-  if (!hasReportMessage(state, portfolio.id, tradeDate)) {
-    const title = reportInboxTitle(portfolio, tradeDate)
-    const summary = reportInboxSummary(payload, analysis)
+  const existingMessage = findReportMessage(state, portfolio.id, tradeDate)
+  const title = reportInboxTitle(portfolio, tradeDate)
+  const summary = reportInboxSummary(payload, analysis)
+  if (forceNotify) {
+    if (portfolio.report_subscribed) {
+      let message: StoredInboxMessage
+      if (existingMessage) {
+        existingMessage.title = title
+        existingMessage.summary = summary
+        existingMessage.body = content
+        existingMessage.report_payload = payload
+        existingMessage.read_at = null
+        existingMessage.created_at = new Date().toISOString()
+        const idx = state.inbox.indexOf(existingMessage)
+        if (idx > 0) {
+          state.inbox.splice(idx, 1)
+          state.inbox.unshift(existingMessage)
+        }
+        message = existingMessage
+      } else {
+        message = addInboxMessage(state, {
+          kind: 'report',
+          title,
+          summary,
+          body: content,
+          ref_kind: 'portfolio',
+          ref_id: portfolio.id,
+          report_payload: payload,
+        })
+      }
+      row.notified_at = new Date().toISOString()
+      await pushPortfolioReport(
+        state,
+        portfolio,
+        tradeDate,
+        title,
+        summary,
+        content,
+        message.id,
+        feishuCard,
+        { forcePush: true }
+      )
+    } else if (existingMessage) {
+      existingMessage.title = title
+      existingMessage.summary = summary
+      existingMessage.body = content
+      existingMessage.report_payload = payload
+    }
+  } else if (!existingMessage) {
     const message = addInboxMessage(state, {
       kind: 'report',
       title,
@@ -1681,13 +1810,14 @@ export async function mobileCatchUpPortfolioReports() {
         row.status === 'success'
     )
     if (exists) continue
+    if (isPortfolioReportRunning(portfolio.id)) continue
     try {
       await generatePortfolioReportInternal(
         state,
         portfolio,
         tradeDate,
         state.settings.language,
-        { persist: true }
+        { persist: true, source: 'auto' }
       )
     } catch {
       // Catch-up must not block the rest of the portfolios.
@@ -2557,7 +2687,7 @@ export async function mobileApiRequest<T>(
         portfolio,
         tradeDate,
         state.settings.language,
-        { force: true, persist: true }
+        { force: true, persist: true, forceNotify: Boolean(body.notify), source: 'manual' }
       )) as T
     }
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -20,9 +20,11 @@ from src.crazygame.services.ai import resolve_runtime_ai_client
 from src.crazygame.services.instruments import upsert_instrument
 from src.crazygame.services.portfolio_report import (
     PortfolioReportService,
+    ReportInProgressError,
     report_dict,
 )
 from src.crazygame.services.portfolio_service import PortfolioError, PortfolioService
+from src.crazygame.services.report_delivery import dispatch_report
 
 router = APIRouter()
 
@@ -263,6 +265,8 @@ def report_by_date(portfolio_id: int, trade_date: str, db=Depends(get_session)):
 
 class ReportRunPayload(BaseModel):
     force: bool = True
+    trade_date: str | None = None
+    notify: bool = False
 
 
 @router.post("/{portfolio_id}/report/run")
@@ -272,10 +276,16 @@ def run_report(
     payload: ReportRunPayload | None = None,
     db=Depends(get_session),
 ):
-    """立即生成当日日报，并按设置推送到应用内与已选渠道。"""
-    portfolio = _portfolio(db, portfolio_id)
+    """立即生成当日日报；当 notify=True 且已订阅时，覆盖当天站内信并按订阅渠道推送。"""
+    _portfolio(db, portfolio_id)
     config = request.app.state.config
     today = datetime.now(ZoneInfo(config.app_timezone)).date()
+    target_date = today
+    if payload is not None and payload.trade_date:
+        try:
+            target_date = date.fromisoformat(payload.trade_date)
+        except ValueError as error:
+            raise HTTPException(422, detail={"code": "invalid_trade_date"}) from error
     language_row = db.get(AppSetting, "language")
     language = language_row.value if language_row is not None and language_row.value else "zh-CN"
 
@@ -296,14 +306,28 @@ def run_report(
     try:
         result = service.generate_one(
             portfolio_id,
-            today,
+            target_date,
             language=language,
             force=True if payload is None else payload.force,
         )
+    except ReportInProgressError as error:
+        raise HTTPException(409, detail={"code": "report_in_progress"}) from error
     except Exception as error:
         raise HTTPException(502, detail={"code": str(error) or "report_failed"}) from error
     if result.get("status") != "success":
         raise HTTPException(502, detail={"code": result.get("error") or "report_failed"})
+    if payload is not None and payload.notify:
+        dispatch_report(
+            session_factory=request.app.state.session_factory,
+            secret_box=request.app.state.secret_box,
+            sender=request.app.state.notification_sender,
+            report_id=result["id"],
+            portfolio_id=portfolio_id,
+            trade_date=result["trade_date"],
+            content_markdown=result["content_markdown"],
+            payload=result.get("payload") or {},
+            force_notify=True,
+        )
     return result
 
 

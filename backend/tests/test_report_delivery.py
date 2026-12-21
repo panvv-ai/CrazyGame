@@ -204,6 +204,40 @@ def test_manual_report_does_not_notify_but_scheduler_still_does(tmp_path: Path):
     assert len(sender.calls) == 1
 
 
+def test_manual_refresh_with_notify_overwrites_inbox_and_repushes_subscribed_channels(
+    tmp_path: Path,
+):
+    client = make_client(tmp_path)
+    portfolio_id = seed_portfolio(client)
+    channel_id = add_channel(client)
+    set_subscription(client, portfolio_id, channel_ids=[channel_id])
+    sender = FakeSender()
+    client.app.state.notification_sender = sender
+
+    # Initial scheduled report & push on 2026-11-27
+    generate(client, datetime(2026, 11, 27, 16, 30, tzinfo=SHANGHAI))
+    assert inbox_count(client) == 1
+    assert len(sender.calls) == 1
+
+    # Manual refresh with notify=True on the same day updates inbox in place and re-pushes
+    response = client.post(
+        f"/api/portfolios/{portfolio_id}/report/run",
+        json={"trade_date": "2026-11-27", "notify": True},
+    )
+    assert response.status_code == 200, response.text
+    assert inbox_count(client) == 1
+    assert len(sender.calls) == 2
+
+    # When unsubscribed, manual refresh still succeeds without pushing external channels
+    client.put(f"/api/portfolios/{portfolio_id}", json={"report_subscribed": False})
+    unsub = client.post(
+        f"/api/portfolios/{portfolio_id}/report/run",
+        json={"trade_date": "2026-11-27", "notify": True},
+    )
+    assert unsub.status_code == 200, unsub.text
+    assert len(sender.calls) == 2
+
+
 def test_push_failure_keeps_inbox_and_does_not_mark_pushed(tmp_path: Path):
     client = make_client(tmp_path)
     portfolio_id = seed_portfolio(client)
@@ -258,3 +292,52 @@ def test_channel_update_keeps_masked_secret(tmp_path: Path):
     assert row.name == "飞书 · 生产"
     assert config["webhook_url"] == "https://example.com/hook"
     assert config["app_url"] == "http://127.0.0.1:8000"
+
+
+def test_concurrent_report_run_returns_409_report_in_progress(tmp_path: Path):
+    import threading
+
+    client = make_client(tmp_path)
+    portfolio_id = seed_portfolio(client)
+    started = threading.Event()
+    release = threading.Event()
+
+    class SlowAI:
+        model = "slow-model"
+
+        def complete(self, messages):
+            started.set()
+            release.wait(timeout=5)
+            return "## 慢速日报"
+
+    client.app.state.ai = SlowAI()
+    first_result: dict = {}
+
+    def run_first():
+        resp = client.post(
+            f"/api/portfolios/{portfolio_id}/report/run",
+            json={"trade_date": "2026-11-27", "notify": False},
+        )
+        first_result["status"] = resp.status_code
+
+    worker = threading.Thread(target=run_first)
+    worker.start()
+    assert started.wait(timeout=5)
+
+    second = client.post(
+        f"/api/portfolios/{portfolio_id}/report/run",
+        json={"trade_date": "2026-11-27", "notify": True},
+    )
+    assert second.status_code == 409
+    assert second.json()["detail"]["code"] == "report_in_progress"
+
+    release.set()
+    worker.join(timeout=5)
+    assert first_result["status"] == 200
+
+    # After completion, a subsequent run succeeds normally
+    third = client.post(
+        f"/api/portfolios/{portfolio_id}/report/run",
+        json={"trade_date": "2026-11-27", "notify": False},
+    )
+    assert third.status_code == 200

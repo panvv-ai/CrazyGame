@@ -104,12 +104,13 @@ def dispatch_report(
     trade_date: str,
     content_markdown: str,
     payload: dict,
+    force_notify: bool = False,
 ) -> dict:
     """写当天应用内消息（幂等），再按组合配置决定是否推送外部渠道。
 
     `PortfolioReport.notified_at` 与 InboxMessage 在同一事务写入，保证手动提前
-    生成、定时任务、重试和启动补跑都不会重复写消息。外部推送失败不回滚消息，
-    也不在当天重复投递。
+    生成、定时任务、重试和启动补跑都不会重复写消息。当 `force_notify=True`（用户
+    主动点击刷新日报）且组合已订阅时，原地覆盖当天站内信并按已配置的推送渠道重发。
     """
     with session_factory() as db:
         report = db.get(PortfolioReport, report_id)
@@ -122,7 +123,15 @@ def dispatch_report(
                 "error": "report_missing",
             }
         title = f"{portfolio.name} · {trade_date} 日报"
-        if report.notified_at is not None:
+        if force_notify and not portfolio.report_subscribed:
+            return {
+                "title": title,
+                "in_app": False,
+                "push_enabled": False,
+                "deliveries": [],
+                "skipped": True,
+            }
+        if not force_notify and report.notified_at is not None:
             return {
                 "title": title,
                 "in_app": True,
@@ -131,27 +140,51 @@ def dispatch_report(
                 "skipped": True,
             }
 
-        db.add(
-            InboxMessage(
-                kind="report",
-                title=title,
-                summary=(
-                    f"今日 {payload.get('day_pnl', 0):+.2f}"
-                    f"（{(payload.get('day_pnl_pct') or 0):+.2f}%），"
-                    f"连续正收益 {payload.get('streak', 0)} 天"
-                ),
-                body=content_markdown,
-                ref_kind="portfolio",
-                ref_id=portfolio_id,
-            )
+        summary = (
+            f"今日 {payload.get('day_pnl', 0):+.2f}"
+            f"（{(payload.get('day_pnl_pct') or 0):+.2f}%），"
+            f"连续正收益 {payload.get('streak', 0)} 天"
         )
+        existing_msg = (
+            db.scalar(
+                select(InboxMessage)
+                .where(
+                    InboxMessage.kind == "report",
+                    InboxMessage.ref_kind == "portfolio",
+                    InboxMessage.ref_id == portfolio_id,
+                    InboxMessage.title == title,
+                )
+                .order_by(InboxMessage.id.desc())
+            )
+            if force_notify
+            else None
+        )
+        if existing_msg is not None:
+            existing_msg.summary = summary
+            existing_msg.body = content_markdown
+            existing_msg.read_at = None
+            existing_msg.created_at = utc_now()
+        else:
+            db.add(
+                InboxMessage(
+                    kind="report",
+                    title=title,
+                    summary=summary,
+                    body=content_markdown,
+                    ref_kind="portfolio",
+                    ref_id=portfolio_id,
+                )
+            )
         report.notified_at = utc_now()
         try:
             trade_day = date.fromisoformat(trade_date)
         except ValueError:
             trade_day = None
-        push_enabled = bool(trade_day) and should_push_report(portfolio, trade_day)
         channel_ids = _channel_ids(portfolio.report_push_channel_ids)
+        if force_notify:
+            push_enabled = bool(portfolio.report_push_enabled and channel_ids)
+        else:
+            push_enabled = bool(trade_day) and should_push_report(portfolio, trade_day)
         db.commit()
 
     deliveries = (

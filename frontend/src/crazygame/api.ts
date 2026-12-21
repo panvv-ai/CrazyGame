@@ -268,10 +268,17 @@ export const api = {
     ),
   portfolioReportLatest: (id: number) =>
     request<PortfolioReport | null>(`/portfolios/${id}/report/latest`),
-  portfolioReportRun: (id: number, tradeDate?: string) =>
+  portfolioReportRun: (
+    id: number,
+    tradeDate?: string,
+    options?: { notify?: boolean }
+  ) =>
     request<PortfolioReport>(`/portfolios/${id}/report/run`, {
       method: 'POST',
-      body: JSON.stringify(tradeDate ? { trade_date: tradeDate } : {}),
+      body: JSON.stringify({
+        ...(tradeDate ? { trade_date: tradeDate } : {}),
+        ...(options?.notify ? { notify: true } : {}),
+      }),
     }),
   portfolioReport: (id: number, tradeDate: string) =>
     request<PortfolioReport>(`/portfolios/${id}/report/${tradeDate}`),

@@ -715,4 +715,219 @@ describe('mobile local portfolio API', () => {
     expect(detail.positions[0].symbol).toBe('588200')
     expect(detail.positions[0].quantity).toBe(2800)
   })
+
+  it('refreshes today report in place, updates inbox without duplicates, and respects subscription push config', async () => {
+    await request('/settings', {
+      method: 'PUT',
+      body: JSON.stringify({
+        language: 'zh-CN',
+        ai: { base_url: '', api_key: '', model: '', vision_model: '' },
+        news: { enabled: false, provider: 'eastmoney', api_key: '' },
+      }),
+    })
+    const channel = await request<{ id: number }>('/channels', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: '飞书日报群',
+        type: 'feishu',
+        config: { webhook_url: 'https://open.feishu.cn/open-apis/bot/v2/hook/refresh' },
+        enabled: true,
+      }),
+    })
+    const pf = await request<PortfolioDetail>('/portfolios', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: '日报刷新组合',
+        description: '',
+        capital: 50000,
+        instrument_ids: [],
+      }),
+    })
+    await request(`/portfolios/${pf.id}/trades`, {
+      method: 'POST',
+      body: JSON.stringify({
+        instrument_id: 1,
+        side: 'buy',
+        trade_date: '2026-01-03',
+        input_mode: 'amount',
+        amount: 10000,
+        price: 100,
+      }),
+    })
+    await request(`/portfolios/${pf.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ report_subscribed: true }),
+    })
+    await request(`/portfolios/${pf.id}/subscription`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        push_enabled: true,
+        channel_ids: [channel.id],
+        frequency_days: 1,
+      }),
+    })
+
+    const cardsBefore = sentFeishuCards.length
+    const first = await request<PortfolioReport>(`/portfolios/${pf.id}/report/run`, {
+      method: 'POST',
+      body: JSON.stringify({ trade_date: '2026-01-04', notify: true }),
+    })
+    expect(sentFeishuCards.length).toBe(cardsBefore + 1)
+
+    // User adds a new trade on the same day AFTER the initial 16:30 report
+    await request(`/portfolios/${pf.id}/trades`, {
+      method: 'POST',
+      body: JSON.stringify({
+        instrument_id: 1,
+        side: 'buy',
+        trade_date: '2026-01-04',
+        input_mode: 'amount',
+        amount: 5000,
+        price: 104,
+      }),
+    })
+
+    // Refresh today's report with notify: true -> overwrites report, updates inbox in place, re-pushes channel
+    const refreshed = await request<PortfolioReport>(`/portfolios/${pf.id}/report/run`, {
+      method: 'POST',
+      body: JSON.stringify({ trade_date: '2026-01-04', notify: true }),
+    })
+    expect(refreshed.id).toBe(first.id)
+    expect(refreshed.payload.market_value).toBeGreaterThan(first.payload.market_value)
+    expect(sentFeishuCards.length).toBe(cardsBefore + 2)
+
+    const inbox = await request<{
+      items: Array<{ ref_id: number | null; title: string; body: string }>
+    }>('/inbox')
+    const matching = inbox.items.filter(
+      (item) => item.ref_id === pf.id && item.title.includes('2026-01-04')
+    )
+    expect(matching).toHaveLength(1)
+    expect(matching[0].body).toBe(refreshed.content_markdown)
+
+    // Unsubscribed portfolio: refresh still overwrites report, but must NOT push external channel
+    await request(`/portfolios/${pf.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ report_subscribed: false }),
+    })
+    const cardsBeforeUnsub = sentFeishuCards.length
+    const refreshedUnsub = await request<PortfolioReport>(
+      `/portfolios/${pf.id}/report/run`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ trade_date: '2026-01-04', notify: true }),
+      }
+    )
+    expect(refreshedUnsub.id).toBe(first.id)
+    expect(sentFeishuCards.length).toBe(cardsBeforeUnsub)
+  })
+
+  it('rejects concurrent report refresh for the same portfolio with report_in_progress and releases after completion', async () => {
+    const pf = await request<PortfolioDetail>('/portfolios', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: '防并发日报组合',
+        description: '',
+        capital: 50000,
+        instrument_ids: [],
+      }),
+    })
+    await request(`/portfolios/${pf.id}/trades`, {
+      method: 'POST',
+      body: JSON.stringify({
+        instrument_id: 1,
+        side: 'buy',
+        trade_date: '2026-01-03',
+        input_mode: 'amount',
+        amount: 10000,
+        price: 100,
+      }),
+    })
+    await request('/settings', {
+      method: 'PUT',
+      body: JSON.stringify({
+        language: 'zh-CN',
+        ai: {
+          base_url: 'https://api.example.com/v1',
+          api_key: 'sk-lock-test',
+          model: 'test-model',
+          vision_model: '',
+        },
+        news: { enabled: false, provider: 'eastmoney', api_key: '' },
+      }),
+    })
+
+    const aiControl: { resolve?: () => void } = {}
+    let aiStarted!: () => void
+    const aiStartedPromise = new Promise<void>((resolve) => {
+      aiStarted = resolve
+    })
+    aiStreamHandler = (id) => {
+      aiStarted()
+      aiControl.resolve = () => {
+        window.__crazygameNativeAiEvent?.(
+          id,
+          JSON.stringify({
+            type: 'delta',
+            content: JSON.stringify({
+              action_level: 'steady',
+              headline: '并发测试完成',
+              action_items: [
+                {
+                  action: 'hold',
+                  priority: 'low',
+                  target: '贵州茅台',
+                  symbol: '600519',
+                  summary: '持仓平稳',
+                  detail: '继续持有观察。',
+                },
+              ],
+              today_trades_review: '',
+              intel_highlights: [],
+              structure_summary: '结构稳定。',
+              new_positions: [],
+            }),
+          })
+        )
+        window.__crazygameNativeAiEvent?.(
+          id,
+          JSON.stringify({ type: 'done', content: '' })
+        )
+      }
+    }
+
+    const { isPortfolioReportRunning } = await import('./mobileApi')
+    const firstRun = request<PortfolioReport>(`/portfolios/${pf.id}/report/run`, {
+      method: 'POST',
+      body: JSON.stringify({ trade_date: '2026-01-04', notify: true }),
+    })
+
+    await aiStartedPromise
+    expect(isPortfolioReportRunning(pf.id)).toBe(true)
+
+    // Second concurrent refresh must be rejected immediately with report_in_progress
+    await expect(
+      request(`/portfolios/${pf.id}/report/run`, {
+        method: 'POST',
+        body: JSON.stringify({ trade_date: '2026-01-04', notify: true }),
+      })
+    ).rejects.toThrow('report_in_progress')
+
+    // Finish first run -> lock must be released
+    aiControl.resolve?.()
+    const completed = await firstRun
+    expect(completed.status).toBe('success')
+    expect(isPortfolioReportRunning(pf.id)).toBe(false)
+
+    // Reset AI settings for any subsequent tests
+    aiStreamHandler = null
+    await request('/settings', {
+      method: 'PUT',
+      body: JSON.stringify({
+        language: 'zh-CN',
+        ai: { base_url: '', api_key: '', model: '', vision_model: '' },
+        news: { enabled: false, provider: 'eastmoney', api_key: '' },
+      }),
+    })
+  })
 })
