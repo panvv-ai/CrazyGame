@@ -570,7 +570,7 @@ export function TradeSheet({
                     ? `${selected.symbol} · ${t(`market.${selected.market}`)}${
                         effectiveAvailableQty > 0
                           ? ` · ${t('portfolios.heldLabel', {
-                              qty: formatQuantity(effectiveAvailableQty, 4),
+                              qty: formatQuantity(effectiveAvailableQty),
                               unit: shareUnit,
                             })}`
                           : ''
@@ -677,22 +677,22 @@ export function TradeSheet({
               {side === 'sell' && closePosition
                 ? tradeAmountValue != null && detail
                   ? t('portfolios.clearPositionHint', {
-                      qty: formatQuantity(effectiveAvailableQty, 4),
+                      qty: formatQuantity(effectiveAvailableQty),
                       unit: shareUnit,
                       amount: formatMoney(tradeAmountValue, detail.currency, language),
                     })
                   : t('portfolios.clearPositionHintNoPrice', {
-                      qty: formatQuantity(effectiveAvailableQty, 4),
+                      qty: formatQuantity(effectiveAvailableQty),
                       unit: shareUnit,
                     })
                 : mode === 'amount'
                   ? isAmountFullClose
                     ? t('portfolios.sellFullAmountHint', {
-                        qty: formatQuantity(effectiveAvailableQty, 4),
+                        qty: formatQuantity(effectiveAvailableQty),
                         unit: shareUnit,
                       })
                     : previewQuantity != null
-                      ? `≈ ${formatQuantity(previewQuantity, 4)} ${shareUnit}`
+                      ? `≈ ${formatQuantity(previewQuantity)} ${shareUnit}`
                       : t('portfolios.fillEmpty')
                   : tradeAmountValue != null && detail
                     ? `≈ ${formatMoney(tradeAmountValue, detail.currency, language)}`
@@ -781,7 +781,7 @@ export function TradeSheet({
                       date,
                       price: formatUnitPrice(effectivePrice, selected?.asset_type),
                       side: side === 'buy' ? t('portfolios.buy') : t('portfolios.sell'),
-                      qty: formatQuantity(previewQuantity, 4),
+                      qty: formatQuantity(previewQuantity),
                       unit: shareUnit,
                     }
                   )
@@ -796,11 +796,11 @@ export function TradeSheet({
               <span className={`line ${sellExceeds ? 'warn' : 'ok'}`}>
                 {sellExceeds
                   ? t('portfolios.sellExceeds', {
-                      qty: formatQuantity(effectiveAvailableQty, 4),
+                      qty: formatQuantity(effectiveAvailableQty),
                       unit: shareUnit,
                     })
                   : t('portfolios.sellAvailable', {
-                      qty: formatQuantity(effectiveAvailableQty, 4),
+                      qty: formatQuantity(effectiveAvailableQty),
                       unit: shareUnit,
                     })}
               </span>
@@ -858,7 +858,7 @@ export function TradeSheet({
                       {option.quantity > 0 ? (
                         <span className="qty">
                           {t('portfolios.heldLabel', {
-                            qty: formatQuantity(option.quantity, 4),
+                            qty: formatQuantity(option.quantity),
                             unit:
                               option.asset_type === 'open_end_fund'
                                 ? t('portfolios.unitFund')

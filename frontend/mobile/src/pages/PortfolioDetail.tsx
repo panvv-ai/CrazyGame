@@ -353,7 +353,7 @@ export function PortfolioDetail({
                       <div className="position-meta">
                         <span>{position.symbol}</span>
                         <span>
-                          {formatQuantity(position.quantity, 4)} ×{' '}
+                          {formatQuantity(position.quantity)} ×{' '}
                           {formatUnitPrice(position.average_cost, position.asset_type)} →{' '}
                           {formatUnitPrice(position.current_price, position.asset_type)}
                         </span>
@@ -451,7 +451,7 @@ export function PortfolioDetail({
                               </div>
                               <div className="trade-row-sub">
                                 {t('portfolios.tradeDetailMeta', {
-                                  qty: formatQuantity(trade.quantity, 4),
+                                  qty: formatQuantity(trade.quantity),
                                   unit: tradeUnit(trade),
                                   price: formatUnitPrice(trade.price, assetType),
                                 })}

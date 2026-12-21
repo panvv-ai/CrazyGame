@@ -186,4 +186,28 @@ describe('Mobile TradeSheet', () => {
     expect(screen.getByText(/超过当前持仓 199\.11 股/)).toBeInTheDocument()
     expect(submitBtn).toBeDisabled()
   })
+
+  it('displays exact 6-decimal quantity consistently so manual full-share entry never triggers false oversell', async () => {
+    vi.mocked(api.portfolio).mockResolvedValue({
+      ...detail,
+      positions: [
+        {
+          ...detail.positions[0],
+          quantity: 33.959086,
+          average_cost: 1472.36,
+          current_price: 1472.36,
+        },
+      ],
+    })
+    renderSheet()
+    expect(await screen.findByText(/持仓 33\.959086 股/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /卖出/ }))
+    fireEvent.click(screen.getByRole('button', { name: '按份额' }))
+    const input = document.querySelector('.amount-input') as HTMLInputElement
+    fireEvent.change(input, { target: { value: '33.959086' } })
+
+    expect(screen.getByText(/当前可卖 33\.959086 股/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '确认调仓' })).not.toBeDisabled()
+  })
 })

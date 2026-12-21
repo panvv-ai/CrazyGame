@@ -650,4 +650,69 @@ describe('mobile local portfolio API', () => {
     expect(afterExplicitClose.position_count).toBe(0)
     expect(afterExplicitClose.total_value - 20000).toBeCloseTo(afterExplicitClose.total_pnl, 2)
   })
+
+  it('clears only the selected instrument and leaves other holdings untouched', async () => {
+    const dual = await request<PortfolioDetail>('/portfolios', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: '双标的ETF',
+        description: '',
+        capital: 20000,
+        instrument_ids: [],
+      }),
+    })
+
+    // Buy 588200 (2800 shares @ 1.071) and 515070 (3199.268739 shares @ 1.094)
+    await request<PortfolioTrade>(`/portfolios/${dual.id}/trades`, {
+      method: 'POST',
+      body: JSON.stringify({
+        instrument: {
+          symbol: '588200',
+          name: '科创芯片ETF嘉实',
+          market: 'CN',
+          asset_type: 'listed_etf',
+        },
+        side: 'buy',
+        trade_date: '2026-01-04',
+        input_mode: 'shares',
+        quantity: 2800,
+        price: 1.071,
+      }),
+    })
+    const buy515070 = await request<PortfolioTrade>(`/portfolios/${dual.id}/trades`, {
+      method: 'POST',
+      body: JSON.stringify({
+        instrument: {
+          symbol: '515070',
+          name: '人工智能ETF华夏',
+          market: 'CN',
+          asset_type: 'listed_etf',
+        },
+        side: 'buy',
+        trade_date: '2026-01-04',
+        input_mode: 'amount',
+        amount: 3500,
+        price: 1.094,
+      }),
+    })
+
+    // Clear ONLY 515070
+    await request<PortfolioTrade>(`/portfolios/${dual.id}/trades`, {
+      method: 'POST',
+      body: JSON.stringify({
+        instrument_id: buy515070.instrument_id,
+        side: 'sell',
+        trade_date: '2026-01-04',
+        input_mode: 'shares',
+        close_position: true,
+        price: 0.881,
+      }),
+    })
+
+    const detail = await request<PortfolioDetail>(`/portfolios/${dual.id}`)
+    expect(detail.position_count).toBe(1)
+    expect(detail.positions).toHaveLength(1)
+    expect(detail.positions[0].symbol).toBe('588200')
+    expect(detail.positions[0].quantity).toBe(2800)
+  })
 })

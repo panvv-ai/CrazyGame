@@ -69,7 +69,7 @@ export function formatUnitPrice(
 
 export function formatQuantity(
   value: number | null | undefined,
-  maxDecimals = 4
+  maxDecimals = 6
 ): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '--'
   const factor = 10 ** maxDecimals
