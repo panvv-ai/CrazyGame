@@ -118,6 +118,7 @@ describe('mobile portfolio domain', () => {
     expect(portfolioScopeOf({ market: 'HK', asset_type: 'stock' })).toBe('hk')
     expect(portfolioScopeOf({ market: 'US', asset_type: 'stock' })).toBe('us')
     expect(portfolioScopeOf({ market: 'CN', asset_type: 'listed_etf' })).toBe('cn')
+    expect(portfolioScopeOf({ market: 'GOLD', asset_type: 'gold' })).toBe('cn')
     expect(portfolioScopeOf({ market: 'FUND', asset_type: 'open_end_fund' })).toBe(
       'fund_open_end'
     )

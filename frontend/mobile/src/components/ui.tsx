@@ -256,6 +256,9 @@ export function MarketTag({
           : scope
     return <span className={`tag ${tone}`}>{t(SCOPE_LABELS[scope])}</span>
   }
+  if (assetType === 'gold' || market === 'GOLD') {
+    return <span className="tag gold">{t('asset.gold')}</span>
+  }
   if (assetType === 'open_end_fund') {
     return <span className="tag fund">{t('asset.open_end_fund')}</span>
   }

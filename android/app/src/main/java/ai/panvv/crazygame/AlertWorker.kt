@@ -138,16 +138,17 @@ class AlertWorker(
                         append("**规则**：${rule.optString("name")}\n")
                     }
                 }
+                val freshness = freshnessLabel(quote.optString("freshness"), english)
                 if (english) {
                     append("- Current price: $priceText\n")
                     append("- Daily change: $changeText\n")
                     append("- Trigger: $condition\n")
-                    append("- Data: ${quote.optString("freshness").ifBlank { "Quote" }}")
+                    append("- Data: $freshness")
                 } else {
                     append("- 现价：$priceText\n")
                     append("- 涨跌幅：$changeText\n")
                     append("- 触发条件：$condition\n")
-                    append("- 数据：${quote.optString("freshness").ifBlank { "行情" }}")
+                    append("- 数据：$freshness")
                 }
             }
             val inbox = state.optJSONArray("inbox") ?: JSONArray().also {
@@ -188,13 +189,33 @@ class AlertWorker(
         return Result.success()
     }
 
+    private fun freshnessLabel(freshness: String, english: Boolean): String = when (freshness) {
+        "reference" -> if (english) "Ref. gold" else "参考金价"
+        "estimated" -> if (english) "Estimated" else "估值"
+        "official_nav" -> if (english) "Official NAV" else "正式净值"
+        "delayed" -> if (english) "Delayed" else "延迟"
+        "stale" -> if (english) "Stale" else "陈旧"
+        else -> if (english) "Quote" else "行情"
+    }
+
     private fun marketZone(market: String): ZoneId =
         if (market == "US") ZoneId.of("America/New_York") else ZoneId.of("Asia/Shanghai")
 
     private fun isMarketOpen(market: String, now: Instant): Boolean {
         val local = now.atZone(marketZone(market))
-        if (local.dayOfWeek.value >= 6) return false
+        val day = local.dayOfWeek.value // 1=Mon ... 7=Sun
         val time = local.toLocalTime()
+        if (market == "GOLD") {
+            // SGE / Chinese bank gold accumulation regular hours (Asia/Shanghai):
+            // Tue-Sat 00:00-02:30 (continuation of previous night session)
+            if (day in 2..6 && time < LocalTime.of(2, 30)) return true
+            if (day >= 6) return false
+            // Mon-Fri day sessions 09:00-11:30, 13:30-15:30 and night session 20:00-24:00
+            return (time >= LocalTime.of(9, 0) && time < LocalTime.of(11, 30)) ||
+                (time >= LocalTime.of(13, 30) && time < LocalTime.of(15, 30)) ||
+                time >= LocalTime.of(20, 0)
+        }
+        if (day >= 6) return false
         return when (market) {
             "US" -> time >= LocalTime.of(9, 30) && time < LocalTime.of(16, 0)
             "HK" -> (time >= LocalTime.of(9, 30) && time < LocalTime.of(12, 0)) ||
@@ -253,7 +274,30 @@ internal object AlertQuotes {
     fun fetch(instrument: JSONObject): JSONObject? {
         val symbol = instrument.optString("symbol")
         val market = instrument.optString("market")
+        val assetType = instrument.optString("asset_type")
         val client = okhttp3.OkHttpClient()
+        if (market == "GOLD" || assetType == "gold") {
+            val request = okhttp3.Request.Builder()
+                .url("https://push2.eastmoney.com/api/qt/stock/get?secid=118.AU9999&fields=f43,f59,f60,f170")
+                .header("Referer", "https://quote.eastmoney.com/")
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val data = JSONObject(response.body!!.string()).optJSONObject("data") ?: return null
+                val rawPrice = data.optDouble("f43", Double.NaN)
+                if (!rawPrice.isFinite()) return null
+                val decimals = data.optInt("f59", 2)
+                val divisor = Math.pow(10.0, decimals.toDouble())
+                val current = rawPrice / divisor
+                val rawChange = data.optDouble("f170", Double.NaN)
+                val change = if (rawChange.isFinite()) rawChange / 100.0 else Double.NaN
+                val freshness = if (symbol == "AU9999") "live" else "reference"
+                return JSONObject()
+                    .put("current_price", current)
+                    .put("change_pct", if (change.isFinite()) change else JSONObject.NULL)
+                    .put("freshness", freshness)
+            }
+        }
         if (market == "FUND") {
             val request = okhttp3.Request.Builder()
                 .url("https://fundgz.1234567.com.cn/js/$symbol.js")

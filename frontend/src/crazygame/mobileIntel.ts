@@ -167,6 +167,7 @@ export function classifyIntelKind(
 export function extractSearchKeyword(name: string, assetType: string): string {
   const trimmed = name.trim()
   if (!trimmed) return ''
+  if (assetType === 'gold') return '\u9ec4\u91d1'
   if (assetType === 'stock') return trimmed
 
   let cleaned = trimmed

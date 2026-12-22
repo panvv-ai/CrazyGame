@@ -7,6 +7,7 @@ import {
   formatMoney,
   formatQuantity,
   formatUnitPrice,
+  quantityUnitKey,
   type Language,
 } from '../../../src/crazygame/lib'
 import {
@@ -253,10 +254,7 @@ export function TradeSheet({
       }))
   }, [remoteResults, heldOptions, watchOptions, fixedScope])
 
-  const shareUnit =
-    selected?.asset_type === 'open_end_fund'
-      ? t('portfolios.unitFund')
-      : t('portfolios.unitStock')
+  const shareUnit = t(quantityUnitKey(selected?.asset_type))
 
   const price = useMemo(
     () => priceAtDate(seriesPoints, date),
@@ -643,7 +641,13 @@ export function TradeSheet({
                 }}
                 options={[
                   { value: 'amount', label: t('portfolios.byAmount') },
-                  { value: 'shares', label: t('portfolios.byShares') },
+                  {
+                    value: 'shares',
+                    label:
+                      selected?.asset_type === 'gold'
+                        ? t('portfolios.byGrams')
+                        : t('portfolios.byShares'),
+                  },
                 ]}
                 ariaLabel={t('portfolios.tradeAmountLabel')}
               />
@@ -742,18 +746,14 @@ export function TradeSheet({
                   <span>
                     {draft.side === 'buy' ? t('portfolios.buy') : t('portfolios.sell')}{' '}
                     {draft.closePosition
-                      ? `${t('portfolios.clearPosition')} (${draft.shares} ${
-                          draft.instrument.asset_type === 'open_end_fund'
-                            ? t('portfolios.unitFund')
-                            : t('portfolios.unitStock')
-                        })`
+                      ? `${t('portfolios.clearPosition')} (${draft.shares} ${t(
+                          quantityUnitKey(draft.instrument.asset_type)
+                        )})`
                       : draft.mode === 'amount'
                         ? `${draft.amount} ${t('portfolios.unitYuan')}`
-                        : `${draft.shares} ${
-                            draft.instrument.asset_type === 'open_end_fund'
-                              ? t('portfolios.unitFund')
-                              : t('portfolios.unitStock')
-                          }`}
+                        : `${draft.shares} ${t(
+                            quantityUnitKey(draft.instrument.asset_type)
+                          )}`}
                   </span>
                   <button
                     type="button"
@@ -859,10 +859,7 @@ export function TradeSheet({
                         <span className="qty">
                           {t('portfolios.heldLabel', {
                             qty: formatQuantity(option.quantity),
-                            unit:
-                              option.asset_type === 'open_end_fund'
-                                ? t('portfolios.unitFund')
-                                : t('portfolios.unitStock'),
+                            unit: t(quantityUnitKey(option.asset_type)),
                           })}
                         </span>
                       ) : null}

@@ -44,6 +44,7 @@ const FILTERS: Array<'all' | InstrumentScope> = [
   'stock_us',
   'fund_listed',
   'fund_open_end',
+  'gold',
 ]
 
 const FILTER_LABELS: Record<string, string> = {
@@ -53,6 +54,7 @@ const FILTER_LABELS: Record<string, string> = {
   stock_us: 'market.US',
   fund_listed: 'asset.listed_etf',
   fund_open_end: 'asset.open_end_fund',
+  gold: 'market.GOLD',
 }
 
 const GROUPS: Array<{
@@ -90,6 +92,12 @@ const GROUPS: Array<{
     label: 'asset.open_end_fund',
     kind: 'fund',
     match: (item) => item.asset_type === 'open_end_fund',
+  },
+  {
+    key: 'gold',
+    label: 'market.GOLD',
+    kind: 'gold',
+    match: (item) => item.asset_type === 'gold' || item.market === 'GOLD',
   },
 ]
 
@@ -224,7 +232,12 @@ export function Watchlist({
     try {
       await api.addWatchlist({
         ...item,
-        kind: item.asset_type === 'stock' ? 'stock' : 'fund',
+        kind:
+          item.asset_type === 'stock'
+            ? 'stock'
+            : item.asset_type === 'gold' || item.market === 'GOLD'
+              ? 'gold'
+              : 'fund',
       })
       const key = `${item.market}:${item.symbol}`
       setAdded((current) => [...current, key])

@@ -1,7 +1,13 @@
-export type Market = 'CN' | 'HK' | 'US' | 'FUND'
-export type AssetType = 'stock' | 'listed_etf' | 'open_end_fund'
-export type WatchlistKind = 'stock' | 'fund'
-export type Freshness = 'live' | 'delayed' | 'stale' | 'estimated' | 'official_nav'
+export type Market = 'CN' | 'HK' | 'US' | 'FUND' | 'GOLD'
+export type AssetType = 'stock' | 'listed_etf' | 'open_end_fund' | 'gold'
+export type WatchlistKind = 'stock' | 'fund' | 'gold'
+export type Freshness =
+  | 'live'
+  | 'delayed'
+  | 'stale'
+  | 'estimated'
+  | 'official_nav'
+  | 'reference'
 
 export interface Instrument {
   id?: number

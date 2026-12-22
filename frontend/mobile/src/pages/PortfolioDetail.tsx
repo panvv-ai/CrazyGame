@@ -19,6 +19,7 @@ import {
   formatPercent,
   formatQuantity,
   formatUnitPrice,
+  quantityUnitKey,
   SCOPE_LABELS,
   type Language,
 } from '../../../src/crazygame/lib'
@@ -267,9 +268,7 @@ export function PortfolioDetail({
   }
 
   function tradeUnit(trade: PortfolioTrade) {
-    return tradeAssetType(trade) === 'open_end_fund'
-      ? t('portfolios.unitFund')
-      : t('portfolios.unitStock')
+    return t(quantityUnitKey(tradeAssetType(trade)))
   }
 
   async function confirmRollback() {

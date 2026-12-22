@@ -254,7 +254,12 @@ export function RecognizeSheet({
     try {
       await api.addWatchlist({
         ...item.instrument,
-        kind: item.instrument.asset_type === 'stock' ? 'stock' : 'fund',
+        kind:
+          item.instrument.asset_type === 'stock'
+            ? 'stock'
+            : item.instrument.asset_type === 'gold' || item.instrument.market === 'GOLD'
+              ? 'gold'
+              : 'fund',
       })
       setAdded((current) => [...current, keyOf(item)])
       notify(t('watchlist.added'))

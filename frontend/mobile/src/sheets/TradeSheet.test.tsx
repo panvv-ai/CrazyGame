@@ -210,4 +210,29 @@ describe('Mobile TradeSheet', () => {
     expect(screen.getByText(/当前可卖 33\.959086 股/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '确认调仓' })).not.toBeDisabled()
   })
+
+  it('displays gram unit for gold accumulation instruments', async () => {
+    vi.mocked(api.portfolio).mockResolvedValue({
+      ...detail,
+      positions: [
+        {
+          instrument_id: 9,
+          symbol: 'CMB_GOLD',
+          name: '招商银行积存金',
+          market: 'GOLD',
+          asset_type: 'gold',
+          quantity: 12.5,
+          average_cost: 760,
+          current_price: 778.89,
+          market_value: 9736.13,
+          unrealized_pnl: 236.13,
+          weight: 1,
+          quote: null,
+        },
+      ],
+    })
+    renderSheet()
+    expect(await screen.findByText(/持仓 12\.5 克/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '按克数' })).toBeInTheDocument()
+  })
 })

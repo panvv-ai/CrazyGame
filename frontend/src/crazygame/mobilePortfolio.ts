@@ -34,6 +34,9 @@ export function portfolioScopeOf(
   instrument: { market: string; asset_type: string }
 ): PortfolioScope {
   if (instrument.asset_type === 'open_end_fund') return 'fund_open_end'
+  if (instrument.asset_type === 'gold' || instrument.market === 'GOLD') {
+    return 'cn'
+  }
   if (instrument.asset_type === 'listed_etf') {
     if (instrument.market !== 'CN') throw new Error('unsupported_portfolio_scope')
     return 'cn'

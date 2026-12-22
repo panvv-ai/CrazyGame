@@ -29,6 +29,12 @@ import type {
   WatchlistKind,
   WatchlistMover,
 } from './types'
+import {
+  SGE_AU9999_SECID,
+  SGE_AU9999_SYMBOL,
+  isGoldInstrument,
+  searchGoldCatalog,
+} from './mobileGold'
 import { formatDateTime, freshnessLabelKey, instrumentScope } from './lib'
 import {
   AMOUNT_CENT_TOLERANCE,
@@ -518,17 +524,33 @@ function classifySearchItem(row: Record<string, unknown>): Instrument | null {
 }
 
 async function searchInstruments(query: string, market = '', assetType = '') {
+  const seen = new Set<string>()
+  const output: Instrument[] = []
+  const goldMatches = searchGoldCatalog(query, market, assetType)
+  for (const item of goldMatches) {
+    const key = instrumentKey(item)
+    if (seen.has(key)) continue
+    seen.add(key)
+    output.push(item)
+  }
+  if (market === 'GOLD' || assetType === 'gold') {
+    return output.slice(0, 20)
+  }
   const params = new URLSearchParams({
     input: query,
     type: '14',
     count: '80',
   })
-  const payload = await httpJson<{
-    QuotationCodeTable?: { Data?: Array<Record<string, unknown>> }
-  }>(`https://searchapi.eastmoney.com/api/suggest/get?${params}`)
-  const rows = payload.QuotationCodeTable?.Data ?? []
-  const seen = new Set<string>()
-  const output: Instrument[] = []
+  let rows: Array<Record<string, unknown>> = []
+  try {
+    const payload = await httpJson<{
+      QuotationCodeTable?: { Data?: Array<Record<string, unknown>> }
+    }>(`https://searchapi.eastmoney.com/api/suggest/get?${params}`)
+    rows = payload.QuotationCodeTable?.Data ?? []
+  } catch (error) {
+    if (output.length) return output.slice(0, 20)
+    throw error
+  }
   for (const row of rows) {
     const item = classifySearchItem(row)
     if (!item) continue
@@ -555,7 +577,7 @@ function tencentSymbol(item: StoredInstrument) {
 }
 
 async function fetchListedQuotes(items: StoredInstrument[]): Promise<Record<string, Quote>> {
-  const listed = items.filter((item) => item.market !== 'FUND')
+  const listed = items.filter((item) => item.market !== 'FUND' && !isGoldInstrument(item))
   const symbols = [...new Set(listed.map(tencentSymbol).filter(Boolean))]
   if (!symbols.length) return {}
   const response = await nativeHttpRequest(
@@ -655,7 +677,34 @@ function percent(value: unknown) {
   return parsed === null ? null : parsed / 100
 }
 
+async function fetchGoldBenchmarkQuote(): Promise<{
+  current_price: number | null
+  previous_close: number | null
+  change_pct: number | null
+  as_of: string
+} | null> {
+  const fields = 'f43,f44,f45,f46,f57,f58,f59,f60,f169,f170'
+  const payload = await httpJson<{
+    data?: Record<string, number | string | null>
+  }>(
+    `https://push2.eastmoney.com/api/qt/stock/get?secid=${encodeURIComponent(SGE_AU9999_SECID)}&fields=${fields}`,
+    { Referer: 'https://quote.eastmoney.com/' }
+  )
+  const data = payload.data
+  if (!data || data.f43 == null) return null
+  const decimals = numberOrNull(data.f59) ?? 2
+  const currentPrice = scaled(data.f43, decimals)
+  if (currentPrice === null) return null
+  return {
+    current_price: currentPrice,
+    previous_close: scaled(data.f60, decimals),
+    change_pct: percent(data.f170),
+    as_of: new Date().toISOString(),
+  }
+}
+
 function deriveEastmoneySecid(item: StoredInstrument) {
+  if (isGoldInstrument(item)) return item.quote_id || SGE_AU9999_SECID
   if (item.quote_id) return item.quote_id
   if (item.market === 'HK') return `116.${item.symbol}`
   if (item.market === 'US') return `105.${item.symbol}`
@@ -673,9 +722,32 @@ async function quotesFor(state: MobileState, items: StoredInstrument[]) {
   } catch {
     fetched = {}
   }
+  const goldItems = items.filter((item) => isGoldInstrument(item))
+  if (goldItems.length) {
+    try {
+      const benchmark = await fetchGoldBenchmarkQuote()
+      if (benchmark) {
+        for (const item of goldItems) {
+          fetched[instrumentKey(item)] = {
+            symbol: item.symbol,
+            name: item.name,
+            market: 'GOLD',
+            current_price: benchmark.current_price,
+            previous_close: benchmark.previous_close,
+            change_pct: benchmark.change_pct,
+            as_of: benchmark.as_of,
+            source: 'sge_au9999',
+            freshness: item.symbol === SGE_AU9999_SYMBOL ? 'live' : 'reference',
+          }
+        }
+      }
+    } catch {
+      // Fall back to the last cached value below.
+    }
+  }
   for (const item of items) {
     const key = instrumentKey(item)
-    if (fetched[key]) continue
+    if (fetched[key] || isGoldInstrument(item)) continue
     try {
       const quote =
         item.market === 'FUND'
@@ -704,8 +776,14 @@ async function seriesFor(
   item: StoredInstrument,
   days: number
 ): Promise<Array<{ date: string; value: number }>> {
+  const isGold = isGoldInstrument(item)
   const cacheKey = `${instrumentKey(item)}:${days}`
+  const goldSharedKey = `GOLD:${SGE_AU9999_SYMBOL}:gold:${days}`
   if (state.series[cacheKey]?.length) return state.series[cacheKey]
+  if (isGold && state.series[goldSharedKey]?.length) {
+    state.series[cacheKey] = state.series[goldSharedKey]
+    return state.series[cacheKey]
+  }
   try {
     let points: Array<{ date: string; value: number }> = []
     if (item.market === 'FUND') {
@@ -737,10 +815,13 @@ async function seriesFor(
         .map(([date, close]) => ({ date, value: Number(close) }))
         .filter((point) => point.date && Number.isFinite(point.value))
     }
-    if (points.length) state.series[cacheKey] = points
+    if (points.length) {
+      state.series[cacheKey] = points
+      if (isGold) state.series[goldSharedKey] = points
+    }
     return points
   } catch {
-    return state.series[cacheKey] ?? []
+    return state.series[cacheKey] ?? (isGold ? state.series[goldSharedKey] ?? [] : [])
   }
 }
 
@@ -1276,6 +1357,8 @@ function tradeInstrumentPayload(body: Record<string, unknown>) {
         : market === 'FUND'
           ? ('estimated' as const)
           : ('realtime' as const),
+    quote_id:
+      assetType === 'gold' || market === 'GOLD' ? SGE_AU9999_SECID : undefined,
   } satisfies Instrument
 }
 

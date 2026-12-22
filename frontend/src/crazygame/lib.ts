@@ -6,11 +6,13 @@ export type InstrumentScope =
   | 'stock_us'
   | 'fund_listed'
   | 'fund_open_end'
+  | 'gold'
 
 export function instrumentScope(instrument: {
   market: string
   asset_type: string
 }): InstrumentScope {
+  if (instrument.asset_type === 'gold' || instrument.market === 'GOLD') return 'gold'
   if (instrument.asset_type === 'listed_etf') return 'fund_listed'
   if (instrument.asset_type === 'open_end_fund') return 'fund_open_end'
   if (instrument.asset_type === 'stock') {
@@ -202,9 +204,16 @@ export function latestSeriesChange(
   return (current / previous - 1) * 100
 }
 
+export function quantityUnitKey(assetType?: string): string {
+  if (assetType === 'gold') return 'portfolios.unitGold'
+  if (assetType === 'open_end_fund') return 'portfolios.unitFund'
+  return 'portfolios.unitStock'
+}
+
 export function freshnessLabelKey(freshness: string): string {
   if (freshness === 'estimated') return 'freshness.estimated'
   if (freshness === 'official_nav') return 'freshness.officialNav'
+  if (freshness === 'reference') return 'freshness.reference'
   if (freshness === 'stale') return 'freshness.stale'
   if (freshness === 'delayed') return 'freshness.delayed'
   return 'freshness.live'
